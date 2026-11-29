@@ -138,9 +138,14 @@ func (b *Backend) SendRawTransaction(ctx context.Context, data hexutil.Bytes) (r
 	}
 
 	// Reject immediately if the sender is ML-DSA registered and its EVM
-	// authorisation window is closed. Otherwise the tx would be accepted here
-	// and silently dropped later by the async mempool recheck.
-	if err := b.checkPQAuthEVMWindow(ctx, ethereumTx.GetFrom()); err != nil {
+	// authorisation window is closed, unless this is an exempt 0x0402
+	// openEVMWindow or rotate call (same rule as EVMWindowDecorator).
+	// Otherwise the tx would be accepted here and silently dropped later
+	// by the async mempool recheck.
+	if err := b.checkPQAuthSenderWindow(ctx, ethereumTx.GetFrom(), tx); err != nil {
+		return common.Hash{}, err
+	}
+	if err := b.checkPQAuthWindowCaps(ctx, common.BytesToAddress(ethereumTx.GetFrom()), tx); err != nil {
 		return common.Hash{}, err
 	}
 	if err := b.checkPQAuthSetCodeAuthorities(ctx, common.BytesToAddress(ethereumTx.GetFrom()), tx); err != nil {

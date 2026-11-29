@@ -7,7 +7,9 @@ import (
 	evmaddress "github.com/cosmos/evm/encoding/address"
 	ibcutils "github.com/cosmos/evm/ibc"
 	cmn "github.com/cosmos/evm/precompiles/common"
+	pqauthprecompile "github.com/cosmos/evm/precompiles/pq/pqauth"
 	erc20Keeper "github.com/cosmos/evm/x/erc20/keeper"
+	pqauthkeeper "github.com/cosmos/evm/x/pqauth/keeper"
 	transferkeeper "github.com/cosmos/ibc-go/v11/modules/apps/transfer/keeper"
 	channelkeeper "github.com/cosmos/ibc-go/v11/modules/core/04-channel/keeper"
 
@@ -73,6 +75,8 @@ func DefaultStaticPrecompiles(
 	clientKeeper ibcutils.ClientKeeper,
 	govKeeper govkeeper.Keeper,
 	slashingKeeper slashingkeeper.Keeper,
+	pqauthKeeper *pqauthkeeper.Keeper,
+	accountKeeper pqauthprecompile.AccountKeeper,
 	codec codec.Codec,
 	opts ...Option,
 ) map[common.Address]vm.PrecompiledContract {
@@ -81,6 +85,7 @@ func DefaultStaticPrecompiles(
 		WithP256Precompile().
 		WithBech32Precompile().
 		WithDilithiumPrecompile().
+		WithPQAuthPrecompile(pqauthKeeper, accountKeeper).
 		WithStakingPrecompile(stakingKeeper, bankKeeper, opts...).
 		WithDistributionPrecompile(distributionKeeper, stakingKeeper, bankKeeper, opts...).
 		WithICS02Precompile(codec, clientKeeper).

@@ -86,6 +86,21 @@ type Keeper struct {
 	// virtualFeeCollection enabling will use "Virtual" methods from the bank module to accumulate
 	// fees to the fee collector module in the endBlocker instead of using regular sends during tx execution.
 	virtualFeeCollection bool
+
+	// windowValueMeter meters, after execution, the native funds a sender
+	// with a value-capped pqauth EVM window moved. nil = off.
+	windowValueMeter types.EVMWindowValueMeter
+}
+
+// SetEVMWindowValueMeter attaches the pqauth capped-window value meter. Call
+// it once during app construction.
+func (k *Keeper) SetEVMWindowValueMeter(m types.EVMWindowValueMeter) {
+	k.windowValueMeter = m
+}
+
+// HasEVMWindowValueMeter reports whether the meter is attached (wiring test).
+func (k Keeper) HasEVMWindowValueMeter() bool {
+	return k.windowValueMeter != nil
 }
 
 // NewKeeper generates new evm module keeper

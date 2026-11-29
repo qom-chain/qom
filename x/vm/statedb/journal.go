@@ -287,3 +287,17 @@ func (ch accessListAddSlotChange) Revert(s *StateDB) {
 func (ch accessListAddSlotChange) Dirtied() *common.Address {
 	return nil
 }
+
+// spendMeterChange journals the pqauth spend meter total (see
+// StateDB.StartSpendMeter).
+type spendMeterChange struct {
+	prev *uint256.Int
+}
+
+func (ch spendMeterChange) Revert(s *StateDB) {
+	s.spendMeterTotal = ch.prev
+}
+
+func (ch spendMeterChange) Dirtied() *common.Address {
+	return nil
+}

@@ -18,3 +18,14 @@ const (
 	AttributeKeyPubKey  = "mldsa_pub_key"
 	AttributeKeyExpiry  = "expiry_height"
 )
+
+const (
+	EventTypeCloseEVMWindow = "close_evm_window"
+
+	AttributeKeyCapped         = "capped"
+	AttributeKeyMaxTxCount     = "max_tx_count"
+	AttributeKeyMaxValue       = "max_value"
+	AttributeKeyMaxValuePerTx  = "max_value_per_tx"
+	AttributeKeyAllowedTargets = "allowed_targets"
+	AttributeKeyDuration       = "duration"
+)

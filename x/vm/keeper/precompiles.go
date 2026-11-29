@@ -110,3 +110,12 @@ func (k *Keeper) GetPrecompileRecipientCallHook(ctx sdktypes.Context) types.Call
 		return nil
 	}
 }
+
+// IsPrecompileAddress reports whether address is an active static precompile
+// or a registered ERC-20 (native or dynamic) precompile. A lookup error is
+// reported as true so callers that use this to refuse precompile targets
+// fail closed. Read-only; used by the pqauth capped-window ante rule.
+func (k *Keeper) IsPrecompileAddress(ctx sdktypes.Context, address common.Address) bool {
+	_, found, err := k.GetPrecompileInstance(ctx, address)
+	return err != nil || found
+}

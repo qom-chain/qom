@@ -33,6 +33,7 @@ const (
 	codeErrABIUnpack
 	codeErrInvalidPreinstall
 	codeErrNilStateDB
+	codeErrEVMWindowValueCap
 )
 
 var (
@@ -98,6 +99,10 @@ var (
 
 	// ErrNilStateDB
 	ErrNilStateDB = errorsmod.Register(ModuleName, codeErrNilStateDB, "stateDB cannot be nil")
+
+	// ErrEVMWindowValueCap: the transaction moved more native coin than the
+	// sender's capped pqauth EVM window allows; its execution was reverted.
+	ErrEVMWindowValueCap = errorsmod.Register(ModuleName, codeErrEVMWindowValueCap, "pq-auth: capped EVM window value cap exceeded")
 )
 
 // RevertReasonBytes converts a message to ABI-encoded revert bytes.

@@ -28,15 +28,17 @@ import (
 //
 // This check is node-local and read-only (RPC layer only). It does not change
 // CheckTx, DeliverTx, or any consensus state. It evaluates the window at the
-// latest committed height, which is never stricter than the ante check, so it
-// cannot reject a transaction the ante handler would accept. If the pqauth
-// query fails for any reason it fails open and keeps the previous behaviour.
+// latest committed height and uses the same 0x0402 openEVMWindow/rotate
+// exemption as EVMWindowDecorator, so it cannot reject a transaction the
+// ante handler would accept. If the pqauth query fails for any reason it
+// fails open and keeps the previous behaviour.
 
 // pqAuthLookup answers the two pqauth questions the pre-check asks. An error
 // means the answer is unknown; callers fail open.
 type pqAuthLookup interface {
 	Registered(ctx context.Context, account string) (bool, error)
 	EVMWindow(ctx context.Context, account string) (open bool, expiry int64, err error)
+	PubKey(ctx context.Context, account string) (pubKey []byte, err error)
 }
 
 // grpcPQAuthLookup queries the node's pqauth module over the client context.
@@ -63,15 +65,72 @@ func (l grpcPQAuthLookup) EVMWindow(ctx context.Context, account string) (bool, 
 	return res.Open, res.ExpiryHeight, nil
 }
 
+func (l grpcPQAuthLookup) PubKey(ctx context.Context, account string) ([]byte, error) {
+	res, err := l.qc.MLDSAPubKey(ctx, &pqauthtypes.QueryMLDSAPubKeyRequest{Account: account})
+	if err != nil {
+		return nil, err
+	}
+	if res == nil || !res.Registered {
+		return nil, nil
+	}
+	return res.PubKey, nil
+}
+
 func (b *Backend) pqAuthLookup() pqAuthLookup {
 	return grpcPQAuthLookup{qc: pqauthtypes.NewQueryClient(b.ClientCtx)}
 }
 
-// checkPQAuthEVMWindow rejects a registered sender whose window is closed.
-func (b *Backend) checkPQAuthEVMWindow(ctx context.Context, sender sdk.AccAddress) error {
-	return b.checkPQAuthEVMWindowWith(ctx, b.pqAuthLookup(), sender)
+// checkPQAuthSenderWindow is the eth_sendRawTransaction pre-check for the
+// transaction sender. It matches EVMWindowDecorator: a registered account
+// with a closed window is rejected unless the transaction is a top-level,
+// zero-value call to 0x0402 with exact openEVMWindow or rotate calldata.
+func (b *Backend) checkPQAuthSenderWindow(ctx context.Context, sender sdk.AccAddress, tx *ethtypes.Transaction) error {
+	return b.checkPQAuthSenderWindowWith(ctx, b.pqAuthLookup(), sender, tx)
 }
 
+func (b *Backend) checkPQAuthSenderWindowWith(ctx context.Context, lookup pqAuthLookup, sender sdk.AccAddress, tx *ethtypes.Transaction) error {
+	err := b.checkPQAuthEVMWindowWith(ctx, lookup, sender)
+	if err == nil {
+		return nil
+	}
+	call, ok := evmtypes.DecodeExemptPQAuthPrecompileCall(tx)
+	if !ok {
+		return err
+	}
+	// Same rule as EVMWindowDecorator: the exempt call must carry a valid
+	// ML-DSA-87 authorisation. Lookup failures fail open (ante decides).
+	if verr := b.verifyExemptPQAuthCallRPC(ctx, lookup, sender, tx, call); verr != nil {
+		return fmt.Errorf("pq-auth: EVM window closed for ML-DSA registered account %s and the pqauth precompile call has no valid ML-DSA-87 authorisation: %w", sender.String(), verr)
+	}
+	return nil
+}
+
+// verifyExemptPQAuthCallRPC verifies the ML-DSA-87 authorisation of an exempt
+// 0x0402 call the same way the ante handler does. It returns nil when a lookup
+// fails (fail open; the ante handler decides).
+func (b *Backend) verifyExemptPQAuthCallRPC(ctx context.Context, lookup pqAuthLookup, sender sdk.AccAddress, tx *ethtypes.Transaction, call *evmtypes.PQAuthExemptCall) error {
+	pub, lerr := lookup.PubKey(ctx, sender.String())
+	if lerr != nil || len(pub) == 0 {
+		return nil
+	}
+	evmChainID := tx.ChainId()
+	if b.EvmChainID != nil {
+		evmChainID = b.EvmChainID
+	}
+	if evmChainID == nil || !evmChainID.IsUint64() {
+		return nil
+	}
+	var secpPub []byte
+	if call.Selector == evmtypes.PQAuthRotateSelector {
+		secpPub, _, lerr = evmtypes.RecoverCompressedSenderPubKey(tx, ethtypes.LatestSignerForChainID(tx.ChainId()))
+		if lerr != nil {
+			return nil
+		}
+	}
+	return evmtypes.VerifyExemptPQAuthCall(call, sender.Bytes(), b.ClientCtx.ChainID, tx.Nonce(), evmChainID.Uint64(), pub, secpPub)
+}
+
+// checkPQAuthEVMWindowWith rejects a registered sender whose window is closed.
 func (b *Backend) checkPQAuthEVMWindowWith(ctx context.Context, lookup pqAuthLookup, sender sdk.AccAddress) error {
 	if sender.Empty() {
 		return nil

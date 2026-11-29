@@ -50,7 +50,7 @@ func (k Keeper) EVMWindow(goCtx context.Context, req *types.QueryEVMWindowReques
 	}
 	return &types.QueryEVMWindowResponse{
 		ExpiryHeight: expiry,
-		Open:         types.EVMWindowOpen(ctx.BlockHeight(), expiry),
+		Open:         k.IsEVMWindowOpen(ctx, addr),
 	}, nil
 }
 
