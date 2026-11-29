@@ -20,6 +20,7 @@ import (
 	dbm "github.com/cosmos/cosmos-db"
 	evmabci "github.com/cosmos/evm/abci"
 	evmante "github.com/cosmos/evm/ante"
+	evmanteevm "github.com/cosmos/evm/ante/evm"
 	antetypes "github.com/cosmos/evm/ante/types"
 	evmencoding "github.com/cosmos/evm/encoding"
 	evmaddress "github.com/cosmos/evm/encoding/address"
@@ -130,6 +131,14 @@ import (
 	"github.com/cosmos/cosmos-sdk/x/upgrade"
 	upgradekeeper "github.com/cosmos/cosmos-sdk/x/upgrade/keeper"
 	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
+)
+
+// The capped EVM window rules in the EVM ante handler need these keeper
+// methods. Assert them at compile time: if either keeper stopped implementing
+// them, capped windows would silently lose enforcement.
+var (
+	_ evmanteevm.PQAuthCapsKeeper         = pqauthkeeper.Keeper{}
+	_ evmanteevm.PrecompileAddressChecker = (*evmkeeper.Keeper)(nil)
 )
 
 func init() {
@@ -502,6 +511,8 @@ func NewExampleApp(
 			app.IBCKeeper.ClientKeeper,
 			app.GovKeeper,
 			app.SlashingKeeper,
+			&app.PQAuthKeeper,
+			app.AccountKeeper,
 			appCodec,
 		),
 	)
@@ -551,6 +562,9 @@ func NewExampleApp(
 	}
 	app.PQAuthKeeper.SetEVMKeepers(app.EVMKeeper, &app.Erc20Keeper)
 	app.Erc20Keeper.SetPQAuthKeeper(app.PQAuthKeeper)
+	// Meter native funds a value-capped sender moves during EVM
+	// execution (balance drop beyond tx.value), after execution.
+	app.EVMKeeper.SetEVMWindowValueMeter(app.PQAuthKeeper)
 
 	/*
 		Create Transfer Stack

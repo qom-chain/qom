@@ -29,7 +29,7 @@ They are not in this repository.
 | Total supply | 200,000,000 QOMX (`200000000000000000000000000` aqomx) |
 | Inflation | 0 (`inflation`, `inflation_max`, `inflation_min`, `inflation_rate_change`, and annual provisions are all zero) |
 | Mint max supply | 200,000,000 QOMX |
-| Block gas limit | 30,000,000 |
+| Block gas limit (`max_gas`) | 30,000,000 at genesis; 100,000,000 on the live chain |
 | Min gas price and base-fee floor | `47619047619048` aqomx |
 | EVM window duration | 1000 blocks |
 | `restrict_cosmos_precompiles` | false |

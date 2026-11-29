@@ -602,8 +602,11 @@ func (k Keeper) TraceTx(c context.Context, req *types.QueryTraceTxRequest) (_ *t
 		ctx = buildTraceCtx(ctx, msg.GasLimit)
 		// we ignore the error here. this endpoint, ideally, is called internally from the ETH backend, which will call this query
 		// using all previous txs in the trace transaction's block. some of those _could_ be invalid transactions.
-		stateDB := statedb.New(ctx, &k, txConfig)
-		rsp, _ := k.ApplyMessageWithConfig(ctx, stateDB, *msg, nil, true, false, cfg, txConfig, false, nil)
+		// Attach the signed tx so the pqauth precompile (0x0402) replays the
+		// same way it executed in DeliverTx (see ApplyTransaction).
+		pctx := types.ContextWithEthereumTx(ctx, ethTx)
+		stateDB := statedb.New(pctx, &k, txConfig)
+		rsp, _ := k.ApplyMessageWithConfig(pctx, stateDB, *msg, nil, true, false, cfg, txConfig, false, nil)
 		if rsp != nil {
 			ctx.GasMeter().ConsumeGas(rsp.GasUsed, "evm predecessor tx")
 		}
@@ -808,6 +811,9 @@ func (k *Keeper) traceTx(
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
+	// Attach the signed tx so the pqauth precompile (0x0402) traces the same
+	// way it executed in DeliverTx (see ApplyTransaction).
+	ctx = types.ContextWithEthereumTx(ctx, tx)
 
 	return k.traceTxWithMsg(ctx, cfg, txConfig, msg, traceConfig, commitMessage)
 }

@@ -27,6 +27,8 @@ func NewTxCmd() *cobra.Command {
 		NewRotateMLDSAKeyCmd(),
 		NewRegisterValidatorMLDSAKeyCmd(),
 		NewOpenEVMWindowCmd(),
+		NewOpenEVMWindowCappedCmd(),
+		NewCloseEVMWindowCmd(),
 		NewSignHybridCmd(),
 	)
 	return cmd

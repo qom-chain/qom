@@ -231,6 +231,9 @@ func (k *Keeper) ApplyTransaction(ctx sdk.Context, tx *ethtypes.Transaction) (_ 
 	// Didn't use `Snapshot` because the context stack has exponential complexity on certain operations,
 	// thus restricted to be used only inside `ApplyMessage`.
 	tmpCtx, commitFn := ctx.CacheContext()
+	// Attach the signed Ethereum transaction so stateful precompiles (0x0402)
+	// can recover the secp256k1 public key and bind signatures to the nonce.
+	tmpCtx = types.ContextWithEthereumTx(tmpCtx, tx)
 
 	// pass true to commit the StateDB
 	stateDB := statedb.New(tmpCtx, k, txConfig)
@@ -486,6 +489,25 @@ func (k *Keeper) ApplyMessageWithConfig(ctx sdk.Context, stateDB *statedb.StateD
 		return nil, err
 	}
 
+	// pqauth capped-window value meter: only for a real
+	// signed transaction that is committed, and only when the sender has a
+	// value-limited capped window. Everyone else takes the unchanged path.
+	var (
+		meterOn       bool
+		meterSnapshot int
+		balBefore     *big.Int
+	)
+	if commit && !callFromPrecompile && !internal && k.windowValueMeter != nil &&
+		k.windowValueMeter.EVMWindowValueMeterActive(ctx, sdk.AccAddress(msg.From.Bytes())) {
+		meterOn = true
+		if contractCreation {
+			stateDB.SetNonce(sender.Address(), msg.Nonce, tracing.NonceChangeEoACall)
+		}
+		meterSnapshot = stateDB.Snapshot()
+		balBefore = stateDB.GetBalance(msg.From).ToBig()
+		stateDB.StartSpendMeter(msg.From)
+	}
+
 	if contractCreation {
 		// take over the nonce management from evm:
 		// - reset sender's nonce to msg.Nonce() before calling evm.
@@ -521,6 +543,19 @@ func (k *Keeper) ApplyMessageWithConfig(ctx sdk.Context, stateDB *statedb.StateD
 			stateDB.AddAddressToAccessList(addr)
 		}
 		ret, leftoverGas, vmErr = evm.Call(sender.Address(), *msg.To, msg.Data, leftoverGas, convertedValue)
+	}
+
+	if meterOn && vmErr == nil {
+		if meterErr := k.meterEVMWindowValue(stateDB, msg, balBefore); meterErr != nil {
+			// Overspend: undo the whole execution like an EVM revert. The
+			// fee and the ante cap consumption stay; the nonce is kept.
+			stateDB.RevertToSnapshot(meterSnapshot)
+			if contractCreation {
+				stateDB.SetNonce(sender.Address(), msg.Nonce+1, tracing.NonceChangeContractCreator)
+			}
+			ret = nil
+			vmErr = errorsmod.Wrap(types.ErrEVMWindowValueCap, meterErr.Error())
+		}
 	}
 
 	refundQuotient := params.RefundQuotient
@@ -704,4 +739,40 @@ func (k *Keeper) validateAuthorization(ctx sdk.Context, auth *ethtypes.SetCodeAu
 		return authority, core.ErrAuthorizationNonceMismatch
 	}
 	return authority, nil
+}
+
+// meterEVMWindowValue measures the native coin the sender's transaction moved
+// beyond tx.value (max of gross debits and net balance drop, minus value; the
+// fee was taken in ante and the refund comes later) and meters it against the
+// sender's value-capped EVM window. The cap write goes to the StateDB cache
+// context, so it commits atomically with the transaction.
+func (k *Keeper) meterEVMWindowValue(stateDB *statedb.StateDB, msg core.Message, balBefore *big.Int) error {
+	// Gross debits (journaled, so reverted inner calls do not count) and
+	// the net balance drop; the larger one counts, so receiving funds in
+	// the same transaction (e.g. claimed rewards) cannot hide an outflow.
+	extra := stateDB.SpendMeterTotal()
+	balAfter := stateDB.GetBalance(msg.From).ToBig()
+	if net := new(big.Int).Sub(balBefore, balAfter); net.Cmp(extra) > 0 {
+		extra = net
+	}
+	if msg.Value != nil {
+		extra = new(big.Int).Sub(extra, msg.Value)
+	}
+	if extra.Sign() <= 0 {
+		return nil
+	}
+	cost := new(big.Int).Mul(new(big.Int).SetUint64(msg.GasLimit), msg.GasFeeCap)
+	if msg.Value != nil {
+		cost.Add(cost, msg.Value)
+	}
+	cacheCtx, err := stateDB.GetCacheContext()
+	if err != nil {
+		return err
+	}
+	// The cache context may still carry the gas meter of the last precompile
+	// call (bounded by that call's gas). The caps write is bookkeeping of
+	// the pqauth module (like its unmetered caps reads), so it must not run
+	// out of gas: use an infinite meter. Deterministic either way.
+	cacheCtx = cacheCtx.WithGasMeter(storetypes.NewInfiniteGasMeter())
+	return k.windowValueMeter.ConsumeEVMWindowTxValue(cacheCtx, sdk.AccAddress(msg.From.Bytes()), extra, cost)
 }

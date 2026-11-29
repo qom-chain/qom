@@ -382,7 +382,7 @@ replace (
 	github.com/99designs/keyring => github.com/cosmos/keyring v1.2.0
 	// In-process CometBFT carries vote round and vote type on the ABCI request.
 	// Socket and gRPC ABCI drop those fields. See scripts/cometbft-voteext.patch.
-	github.com/cometbft/cometbft => ../src/cometbft-v0.39.4-voteext
+	github.com/cometbft/cometbft => ./third_party/cometbft-v0.39.4-voteext
 	// use Cosmos geth fork
 	// branch: release/1.17
 	github.com/ethereum/go-ethereum => github.com/cosmos/go-ethereum v1.17.2-cosmos-0

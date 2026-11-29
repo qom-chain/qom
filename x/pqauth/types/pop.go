@@ -24,6 +24,14 @@ const (
 	// account binding. The signed bytes include the consensus address and the
 	// new ML-DSA public key.
 	ValidatorPoPDomain = "qomx-mldsa-validator-pop-v1"
+
+	// OpenEVMWindowDomain is the ML-DSA payload that authorises opening an
+	// EVM window through the pqauth precompile (0x0402). It binds the
+	// sender, Cosmos chain ID, the signed Ethereum transaction nonce,
+	// the EVM chain ID, and the precompile address so the signature cannot
+	// be replayed on another chain, against another nonce, or against a
+	// different contract.
+	OpenEVMWindowDomain = "qomx-mldsa-open-evm-window-v1"
 )
 
 const (
@@ -71,6 +79,25 @@ func ValidatorPoPSignBytes(chainID string, consAddr, secpPubKey, mldsaPubKey []b
 		return nil, err
 	}
 	return domainSignBytes(ValidatorPoPDomain, consAddr, chainID, secpPubKey, mldsaPubKey)
+}
+
+// OpenEVMWindowSignBytes is the payload signed by openEVMWindow on the
+// pqauth precompile. Fields after the domain are uint32-BE length-prefixed:
+// the 20-byte sender, the Cosmos chain ID, the 8-byte big-endian Ethereum
+// transaction nonce, the 8-byte big-endian EVM chain ID, and the 20-byte
+// precompile address.
+func OpenEVMWindowSignBytes(addr []byte, cosmosChainID string, txNonce uint64, evmChainID uint64, precompileAddr []byte) ([]byte, error) {
+	if len(addr) == 0 {
+		return nil, errorsmod.Wrap(ErrInvalidProof, "proof address is empty")
+	}
+	if len(precompileAddr) != 20 {
+		return nil, errorsmod.Wrapf(ErrInvalidProof, "open-window precompile address must be 20 bytes, got %d", len(precompileAddr))
+	}
+	nonce := make([]byte, 8)
+	binary.BigEndian.PutUint64(nonce, txNonce)
+	evm := make([]byte, 8)
+	binary.BigEndian.PutUint64(evm, evmChainID)
+	return domainSignBytes(OpenEVMWindowDomain, addr, cosmosChainID, nonce, evm, precompileAddr)
 }
 
 // VerifyMLDSA reports whether signature is a valid ML-DSA-87 signature by

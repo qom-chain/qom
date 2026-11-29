@@ -1,6 +1,8 @@
 package statedb
 
 import (
+	"math/big"
+
 	"errors"
 	"fmt"
 	"slices"
@@ -60,9 +62,15 @@ type StateDB struct {
 
 	// Journal of state modifications. This is the backbone of
 	// Snapshot and RevertToSnapshot.
-	journal        *journal
-	validRevisions []revision
-	nextRevisionID int
+	journal *journal
+
+	// spendMeter tracks, for one address, the gross native amount debited
+	// by SubBalance during execution (pqauth capped-window meter).
+	// nil = off. Changes are journaled, so EVM reverts undo them.
+	spendMeterAddr  *common.Address
+	spendMeterTotal *uint256.Int
+	validRevisions  []revision
+	nextRevisionID  int
 
 	stateObjects map[common.Address]*stateObject
 
@@ -518,7 +526,29 @@ func (s *StateDB) SubBalance(addr common.Address, amount *uint256.Int, reason tr
 	if amount.IsZero() {
 		return *(stateObject.Balance())
 	}
+	if s.spendMeterAddr != nil && addr == *s.spendMeterAddr {
+		s.journal.append(spendMeterChange{prev: new(uint256.Int).Set(s.spendMeterTotal)})
+		s.spendMeterTotal = new(uint256.Int).Add(s.spendMeterTotal, amount)
+	}
 	return stateObject.SubBalance(amount)
+}
+
+// StartSpendMeter starts counting the gross native amount debited from addr
+// by SubBalance (tx.value, precompile bank moves, EIP-7702 delegated value
+// calls). Used by the pqauth capped-window value meter.
+func (s *StateDB) StartSpendMeter(addr common.Address) {
+	a := addr
+	s.spendMeterAddr = &a
+	s.spendMeterTotal = new(uint256.Int)
+}
+
+// SpendMeterTotal returns the gross amount counted since StartSpendMeter
+// (zero when the meter is off).
+func (s *StateDB) SpendMeterTotal() *big.Int {
+	if s.spendMeterTotal == nil {
+		return new(big.Int)
+	}
+	return s.spendMeterTotal.ToBig()
 }
 
 // SetNonce sets the nonce of account.

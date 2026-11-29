@@ -31,6 +31,13 @@ func ExportGenesis(ctx sdk.Context, k keeper.Keeper) *types.GenesisState {
 		return false
 	})
 	k.IterateEVMWindows(ctx, func(addr sdk.AccAddress, expiry int64) bool {
+		// Capped windows are not exported: the genesis schema has no caps
+		// field, and exporting the expiry alone would re-import the window
+		// UNCAPPED. Leaving it out imports the account with a closed window
+		// (fail closed); the owner reopens with the ML-DSA key.
+		if k.IsEVMWindowCapped(ctx, addr) {
+			return false
+		}
 		gs.Windows = append(gs.Windows, types.EVMWindow{
 			Account:      addr.String(),
 			ExpiryHeight: expiry,

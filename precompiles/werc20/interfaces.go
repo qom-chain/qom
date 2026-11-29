@@ -13,4 +13,14 @@ type Erc20Keeper interface {
 	SetAllowance(ctx sdk.Context, erc20 common.Address, owner common.Address, spender common.Address, value *big.Int) error
 	DeleteAllowance(ctx sdk.Context, erc20 common.Address, owner common.Address, spender common.Address) error
 	CheckOwnerEVMWindow(ctx sdk.Context, owner common.Address) error
+	// CheckNativeSpend applies the capped-window rules to native QOMX moved
+	// out of owner (third-party spends refused under a value cap; allowances
+	// from an earlier capped window void). Amounts are metered after
+	// execution by the EVM keeper.
+	CheckNativeSpend(ctx sdk.Context, erc20 common.Address, owner common.Address, isTransferFrom bool) error
+	// PrepareNativeApprove returns the most the owner may approve on the
+	// native ERC-20 right now (nil = no limit) and purges void allowances.
+	PrepareNativeApprove(ctx sdk.Context, erc20 common.Address, owner common.Address) (*big.Int, error)
+	// NativeAllowanceVoid reports allowances void under the capped-window rules.
+	NativeAllowanceVoid(ctx sdk.Context, owner common.Address) bool
 }

@@ -191,20 +191,34 @@ func (k Keeper) GetEVMWindowExpiry(ctx sdk.Context, addr sdk.AccAddress) (int64,
 
 // SetEVMWindowExpiry stores an exclusive expiry height for the account.
 // A later call replaces the stored height, which is how a window is refreshed.
+// It stores an UNCAPPED window: any caps record from an earlier capped window
+// is deleted, so caps never carry over into a new window.
 func (k Keeper) SetEVMWindowExpiry(ctx sdk.Context, addr sdk.AccAddress, expiry int64) error {
 	bz, err := types.EncodeEVMWindowExpiry(expiry)
 	if err != nil {
 		return err
 	}
 	ctx.KVStore(k.storeKey).Set(types.EVMWindowStoreKey(addr), bz)
+	// Gas-free delete (see capsStore) so uncapped opens keep their exact
+	// pre-caps gas cost.
+	k.capsStore(ctx).Delete(types.EVMWindowCapsStoreKey(addr))
 	return nil
 }
 
 // IsEVMWindowOpen reports whether the account's window is open at this height.
-// The window is open while the current height is strictly less than the stored expiry.
+// The window is open while the current height is strictly less than the stored
+// expiry and, for a capped window, its transaction count is not used up. A
+// caps record that does not belong to the stored window is treated as closed.
 func (k Keeper) IsEVMWindowOpen(ctx sdk.Context, addr sdk.AccAddress) bool {
 	expiry, found := k.GetEVMWindowExpiry(ctx, addr)
-	return found && types.EVMWindowOpen(ctx.BlockHeight(), expiry)
+	if !found || !types.EVMWindowOpen(ctx.BlockHeight(), expiry) {
+		return false
+	}
+	caps, capped := k.GetEVMWindowCaps(ctx, addr)
+	if !capped {
+		return true
+	}
+	return caps.Expiry == expiry && !caps.Exhausted()
 }
 
 // InitGenesis stores genesis parameters and bindings. Each account must already exist.

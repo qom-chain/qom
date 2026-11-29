@@ -17,9 +17,11 @@ import (
 	ics20precompile "github.com/cosmos/evm/precompiles/ics20"
 	"github.com/cosmos/evm/precompiles/p256"
 	"github.com/cosmos/evm/precompiles/pq/dilithium"
+	pqauthprecompile "github.com/cosmos/evm/precompiles/pq/pqauth"
 	slashingprecompile "github.com/cosmos/evm/precompiles/slashing"
 	stakingprecompile "github.com/cosmos/evm/precompiles/staking"
 	erc20Keeper "github.com/cosmos/evm/x/erc20/keeper"
+	pqauthkeeper "github.com/cosmos/evm/x/pqauth/keeper"
 	transferkeeper "github.com/cosmos/ibc-go/v11/modules/apps/transfer/keeper"
 	channelkeeper "github.com/cosmos/ibc-go/v11/modules/core/04-channel/keeper"
 
@@ -59,6 +61,15 @@ func (s StaticPrecompiles) WithBech32Precompile() StaticPrecompiles {
 func (s StaticPrecompiles) WithDilithiumPrecompile() StaticPrecompiles {
 	dilithiumPrecompile := &dilithium.Precompile{}
 	s[dilithiumPrecompile.Address()] = dilithiumPrecompile
+	return s
+}
+
+func (s StaticPrecompiles) WithPQAuthPrecompile(
+	pqauthKeeper *pqauthkeeper.Keeper,
+	accountKeeper pqauthprecompile.AccountKeeper,
+) StaticPrecompiles {
+	precompile := pqauthprecompile.NewPrecompile(pqauthKeeper, accountKeeper)
+	s[precompile.Address()] = precompile
 	return s
 }
 

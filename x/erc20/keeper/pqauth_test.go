@@ -18,9 +18,43 @@ import (
 	errortypes "github.com/cosmos/cosmos-sdk/types/errors"
 )
 
+type fakeCaps struct {
+	expiry    int64
+	remaining *big.Int // nil = no total cap
+}
+
 type fakePQAuth struct {
 	registered map[string]bool
 	open       map[string]bool
+	inFlight   map[string]bool
+	caps       map[string]fakeCaps // active value-capped windows
+	markers    map[string]int64
+}
+
+func (f fakePQAuth) IsEVMWindowInFlight(_ sdk.Context, addr sdk.AccAddress) bool {
+	return f.inFlight[addr.String()]
+}
+
+func (f fakePQAuth) EVMWindowValueCapState(_ sdk.Context, addr sdk.AccAddress) (int64, *big.Int, bool) {
+	c, ok := f.caps[addr.String()]
+	if !ok {
+		return 0, nil, false
+	}
+	return c.expiry, c.remaining, true
+}
+
+func (f fakePQAuth) GetCappedAllowanceMarker(_ sdk.Context, addr sdk.AccAddress) (int64, bool) {
+	m, ok := f.markers[addr.String()]
+	return m, ok
+}
+
+func (f fakePQAuth) SetCappedAllowanceMarker(_ sdk.Context, addr sdk.AccAddress, expiry int64) error {
+	f.markers[addr.String()] = expiry
+	return nil
+}
+
+func (f fakePQAuth) DeleteCappedAllowanceMarker(_ sdk.Context, addr sdk.AccAddress) {
+	delete(f.markers, addr.String())
 }
 
 func (f fakePQAuth) GetMLDSAPubKey(_ sdk.Context, addr sdk.AccAddress) ([]byte, bool) {

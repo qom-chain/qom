@@ -90,4 +90,14 @@ type BankKeeper interface {
 type PQAuthKeeper interface {
 	GetMLDSAPubKey(ctx sdk.Context, addr sdk.AccAddress) ([]byte, bool)
 	IsEVMWindowOpen(ctx sdk.Context, addr sdk.AccAddress) bool
+	// IsEVMWindowInFlight reports an exhausted capped window whose last
+	// admitted transaction may be executing (honoured for tx.origin only).
+	IsEVMWindowInFlight(ctx sdk.Context, addr sdk.AccAddress) bool
+	// EVMWindowValueCapState returns the expiry and remaining value (nil =
+	// per-tx limit only) of an active value-limited capped window.
+	EVMWindowValueCapState(ctx sdk.Context, addr sdk.AccAddress) (int64, *big.Int, bool)
+	// Capped-window approval marker.
+	GetCappedAllowanceMarker(ctx sdk.Context, addr sdk.AccAddress) (int64, bool)
+	SetCappedAllowanceMarker(ctx sdk.Context, addr sdk.AccAddress, expiry int64) error
+	DeleteCappedAllowanceMarker(ctx sdk.Context, addr sdk.AccAddress)
 }

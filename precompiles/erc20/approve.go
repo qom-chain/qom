@@ -8,6 +8,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
 
+	evmtypes "github.com/cosmos/evm/x/vm/types"
+
 	sdkerrors "cosmossdk.io/errors"
 	sdkmath "cosmossdk.io/math"
 
@@ -42,6 +44,21 @@ func (p Precompile) Approve(
 	// EVM authorisation window is open.
 	if err := p.erc20Keeper.CheckOwnerEVMWindow(ctx, owner); err != nil {
 		return nil, err
+	}
+
+	// pqauth: inside a value-capped window an allowance on the
+	// native-coin ERC-20 is clamped to the window's remaining value, and it
+	// is void once that window ends. Clamping (instead of refusing) keeps
+	// "approve max" front-ends such as Qomswap working: the swap still
+	// spends at most what the cap allows.
+	if p.tokenPair.Denom == evmtypes.GetEVMCoinDenom() {
+		maxAllowance, err := p.erc20Keeper.PrepareNativeApprove(ctx, p.Address(), owner)
+		if err != nil {
+			return nil, err
+		}
+		if maxAllowance != nil && amount != nil && amount.Cmp(maxAllowance) > 0 {
+			amount = new(big.Int).Set(maxAllowance)
+		}
 	}
 
 	// TODO: owner should be the owner of the contract
