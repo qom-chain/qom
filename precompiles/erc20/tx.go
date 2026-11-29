@@ -11,6 +11,8 @@ import (
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
+
+	evmtypes "github.com/cosmos/evm/x/vm/types"
 )
 
 const (
@@ -85,6 +87,19 @@ func (p *Precompile) transfer(
 	isTransferFrom := method.Name == TransferFromMethod
 	spenderAddr := contract.Caller()
 	newAllowance := big.NewInt(0)
+
+	// pqauth: native coin moved out of an account with a value-capped EVM
+	// window counts against that window's Max QOMX. The amount is metered
+	// after execution on the sender's balance drop (x/vm post-execution
+	// meter); here a third-party spend out of a value-capped owner
+	// and a void (earlier capped window) allowance are refused, before
+	// the allowance is touched (unmetered reads only). Other denoms
+	// (IBC tokens) are not QOMX and are not affected.
+	if p.tokenPair.Denom == evmtypes.GetEVMCoinDenom() {
+		if err = p.erc20Keeper.CheckNativeSpend(ctx, p.Address(), from, isTransferFrom); err != nil {
+			return nil, err
+		}
+	}
 
 	if isTransferFrom {
 		// pqauth: an allowance from an ML-DSA-87 registered owner is spendable

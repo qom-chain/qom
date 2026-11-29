@@ -14,6 +14,7 @@ import (
 
 	cmn "github.com/cosmos/evm/precompiles/common"
 	erc20types "github.com/cosmos/evm/x/erc20/types"
+	evmtypes "github.com/cosmos/evm/x/vm/types"
 
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	"github.com/cosmos/cosmos-sdk/testutil"
@@ -31,6 +32,47 @@ type gateKeeper struct {
 	closed     map[common.Address]bool
 	checked    []common.Address
 	writes     int
+	// native-coin capped-window rules
+	capped   map[common.Address]*big.Int // owners with a value-capped window -> remaining (nil = no total cap)
+	void     map[common.Address]bool     // owners whose allowances are void (earlier capped window)
+	prepared []common.Address
+	spends   []nativeSpend
+}
+
+type nativeSpend struct {
+	owner          common.Address
+	isTransferFrom bool
+}
+
+var (
+	errThirdParty = errors.New("third-party spend from a value-capped owner")
+	errVoid       = errors.New("void capped-window allowance")
+)
+
+func (g *gateKeeper) CheckNativeSpend(ctx sdk.Context, _ common.Address, owner common.Address, isTransferFrom bool) error {
+	g.spends = append(g.spends, nativeSpend{owner, isTransferFrom})
+	if isTransferFrom && g.void[owner] {
+		return errVoid
+	}
+	if _, ok := g.capped[owner]; !ok {
+		return nil
+	}
+	if origin, ok := evmtypes.EVMOriginFromContext(ctx); !ok || origin != owner {
+		return errThirdParty
+	}
+	return nil
+}
+
+func (g *gateKeeper) PrepareNativeApprove(_ sdk.Context, _ common.Address, owner common.Address) (*big.Int, error) {
+	g.prepared = append(g.prepared, owner)
+	if rem, ok := g.capped[owner]; ok && rem != nil {
+		return new(big.Int).Set(rem), nil
+	}
+	return nil, nil
+}
+
+func (g *gateKeeper) NativeAllowanceVoid(_ sdk.Context, owner common.Address) bool {
+	return g.void[owner]
 }
 
 func (g *gateKeeper) GetAllowance(_ sdk.Context, _ common.Address, owner, spender common.Address) (*big.Int, error) {

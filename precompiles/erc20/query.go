@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/vm"
 
 	"github.com/cosmos/evm/ibc"
+	evmtypes "github.com/cosmos/evm/x/vm/types"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
@@ -194,6 +195,11 @@ func (p Precompile) Allowance(
 	if err != nil {
 		// NOTE: We are not returning the error here, because we want to align the behavior with
 		// standard ERC20 smart contracts, which return zero if an allowance is not found.
+		allowance = common.Big0
+	}
+	// pqauth: a native-QOMX allowance granted inside an earlier
+	// value-capped window is void and reads as zero.
+	if allowance.Sign() > 0 && p.tokenPair.Denom == evmtypes.GetEVMCoinDenom() && p.erc20Keeper.NativeAllowanceVoid(ctx, owner) {
 		allowance = common.Big0
 	}
 
