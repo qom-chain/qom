@@ -148,7 +148,18 @@ Each code block below says which shell to use.
 Every validator must run the same release. Mainnet nodes start only with
 the release binary; see "Why the release binary matters" below.
 
-Install the build tools (Debian/Ubuntu). Admin shell:
+| Release | Tag | Use it | SHA-256 of `evmd` (built as below) |
+| --- | --- | --- | --- |
+| v1.0.3 | `qom-v1.0.3` | from genesis until the `v1.1.0-quantum-vault` upgrade height | `dc9ecf84ffe647582fb0faf0c012144860cfd3e5e719fdd70fe89f1cecdf4dae` |
+| v1.1.0 | `qom-v1.1.0` | from the upgrade height (see section 14) | `b9b74065e318ee39c9a715459f705f73d03e17275aeb3e0baeb9694e017d5779` |
+
+Both releases are built with the same toolchain and flags, so one setup
+(3.1) serves both. Do **not** install v1.1.0 before the upgrade height
+(section 14).
+
+### 3.1 Toolchain and build environment
+
+Install the build tools (Debian 13 or Ubuntu). Admin shell:
 
 ```bash
 sudo apt-get update
@@ -157,11 +168,13 @@ sudo apt-get install -y build-essential git curl jq patch python3 gnupg
 
 Install Go 1.26.11. Any Go 1.21 or newer can fetch the exact toolchain by
 itself when `GOTOOLCHAIN` is set. Without a system Go, install 1.26.11 from
-go.dev. Admin shell:
+go.dev and check the archive: the SHA-256 below is the one go.dev publishes
+for `go1.26.11.linux-amd64.tar.gz`. Admin shell:
 
 ```bash
 cd /tmp
 curl -fsSLO https://go.dev/dl/go1.26.11.linux-amd64.tar.gz
+echo "9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec  go1.26.11.linux-amd64.tar.gz" | sha256sum -c -
 sudo rm -rf /usr/local/go && sudo tar -C /usr/local -xzf go1.26.11.linux-amd64.tar.gz
 ```
 
@@ -173,6 +186,7 @@ export PATH=/usr/local/go/bin:$PATH
 export GOTOOLCHAIN=go1.26.11
 export CGO_ENABLED=1
 export GOMODCACHE=/var/tmp/qom-gomodcache
+export GOFLAGS=
 go version
 # go version go1.26.11 linux/amd64
 ```
@@ -181,9 +195,14 @@ go version
 Cosmos SDK v0.54.5. The release is built with the Go 1.26.11 toolchain set
 by `GOTOOLCHAIN`.
 
-`GOMODCACHE` must be exactly `/var/tmp/qom-gomodcache`. One dependency
-records that path in the binary, so another path builds a binary that
-works the same but has a different SHA-256.
+**`GOMODCACHE` must be exactly `/var/tmp/qom-gomodcache`.** One dependency
+(the gnark-crypto assembly files) records the module-cache path in the
+binary, and `-trimpath` does not remove it. A build with any other path
+works the same on chain but has a different SHA-256 (for example
+`4a7565cf…` for v1.1.0), so it fails the hash check below. Use no `-tags`
+and no `-ldflags`, and always pass `-trimpath -buildvcs=false`. Without
+`-buildvcs=false` the binary carries a version-control stamp and its hash
+differs.
 
 Start from an empty module cache. If you have built before, clear it with
 Go's own command (with `GOMODCACHE` still set as above):
@@ -196,7 +215,44 @@ Do not use a plain `rm -rf` on the cache. Go stores module files
 read-only, so `rm` fails part way. If you must delete it by hand, make it
 writable first: `chmod -R u+w /var/tmp/qom-gomodcache && rm -rf /var/tmp/qom-gomodcache`.
 
-Clone the repository and check out the release:
+The build needs several GB of temporary space. If `/tmp` is a small tmpfs,
+run `export TMPDIR=$HOME/tmp && mkdir -p $TMPDIR` first.
+
+### 3.2 Build v1.1.0 (upgrade release)
+
+`qom` shell:
+
+```bash
+mkdir -p ~/qom-build && cd ~/qom-build
+git clone https://github.com/qom-chain/qom.git qom-v1.1.0
+cd qom-v1.1.0
+git checkout qom-v1.1.0
+cd evmd
+go build -trimpath -buildvcs=false -o build/evmd ./cmd/evmd
+strip build/evmd
+git status --porcelain
+sha256sum build/evmd
+```
+
+`git status --porcelain` must print nothing. The SHA-256 must be:
+
+```text
+b9b74065e318ee39c9a715459f705f73d03e17275aeb3e0baeb9694e017d5779
+```
+
+Do **not** run `scripts/prepare-evmd-build.sh` for v1.1.0. The patched
+CometBFT and Cosmos SDK are in `third_party/` and `evmd/go.mod` already
+points at them, so the source tree builds as it is. `third_party/` holds
+exactly the code that the script produced for v1.0.3.
+
+This hash was reproduced on Debian 13 (gcc 14.2, GNU binutils 2.44). A
+different C compiler or `strip` version can produce a binary with a
+different hash. It is built from the same source, but you cannot confirm
+it byte for byte. Build on Debian 13 (x86_64) to compare hashes.
+
+### 3.3 Build v1.0.3 (until the upgrade height)
+
+Use the same environment as in 3.1. `qom` shell:
 
 ```bash
 mkdir -p ~/qom-build && cd ~/qom-build
@@ -205,7 +261,7 @@ cd qom
 git checkout qom-v1.0.3
 ```
 
-The release uses CometBFT v0.39.4 and Cosmos SDK v0.54.5 with small
+The v1.0.3 release uses CometBFT v0.39.4 and Cosmos SDK v0.54.5 with small
 patches that live in this repository (`scripts/cometbft-voteext.patch`,
 `scripts/cosmos-sdk-v0.54.5-clifix.patch` and
 `scripts/cosmos-sdk-v0.54.5-keepers.patch`). This script downloads the
@@ -229,19 +285,9 @@ git checkout -- go.mod go.sum
 sha256sum build/evmd
 ```
 
-The SHA-256 must be:
+The SHA-256 must be `dc9ecf84ffe647582fb0faf0c012144860cfd3e5e719fdd70fe89f1cecdf4dae`.
 
-```text
-dc9ecf84ffe647582fb0faf0c012144860cfd3e5e719fdd70fe89f1cecdf4dae
-```
-
-This hash was reproduced on Debian 13 (gcc 14.2, GNU binutils 2.44). A
-different C compiler or `strip` version can produce a binary with a
-different hash. It is built from the same source, but you cannot confirm
-it byte for byte. Build on Debian 13 (x86_64) to compare hashes.
-
-The build needs several GB of temporary space. If `/tmp` is a small tmpfs,
-run `export TMPDIR=$HOME/tmp && mkdir -p $TMPDIR` first.
+### 3.4 Install the binary
 
 Install the binary. Admin shell (the full path is the build output in
 the `qom` user's home):
@@ -254,8 +300,10 @@ evmd version --long | grep -E '^(cosmos_sdk_version|go):'
 # go: go version go1.26.11 linux/amd64
 ```
 
-`evmd version` prints an empty version string for this release. Use the
-SHA-256 to identify the binary.
+`evmd version` prints an empty version string for these releases. Use the
+SHA-256 to identify the binary. On a running mainnet validator, do not
+replace `/usr/local/bin/evmd` with v1.1.0 until the upgrade steps in
+section 14 tell you to.
 
 ### Why the release binary matters
 
@@ -1092,7 +1140,83 @@ release when the new rules activate stops with an app hash error.
    signing record (section 10).
 
 Never roll back to an older release after a new activation height has
-passed.
+passed, except through the coordinated procedure in 14.1.
+
+### 14.1 Upgrade v1.0.3 to v1.1.0 (`v1.1.0-quantum-vault`)
+
+This is a governance software upgrade. The proposal names the plan
+`v1.1.0-quantum-vault` and an upgrade height. The chain halts by itself at
+that height, and the new binary continues from there. The upgrade turns on
+the post-quantum authorisation precompile at address
+`0x0000000000000000000000000000000000000402` by adding it to the active
+EVM precompiles. It adds no store and no validator setting.
+
+**Before the height**
+
+1. Build v1.1.0 as in section 3.2 and check that the SHA-256 is
+   `b9b74065e318ee39c9a715459f705f73d03e17275aeb3e0baeb9694e017d5779`.
+2. Keep v1.0.3 as the running binary. Install the new one **beside** it,
+   not over it. Admin shell (the full path is the build output in the `qom`
+   user's home):
+
+   ```bash
+   sudo install -m 0755 /home/qom/qom-build/qom-v1.1.0/evmd/build/evmd /usr/local/bin/evmd-v1.1.0
+   sudo cp /usr/local/bin/evmd /usr/local/bin/evmd-v1.0.3
+   sha256sum /usr/local/bin/evmd-v1.0.3 /usr/local/bin/evmd-v1.1.0
+   ```
+
+   The first must be `dc9ecf84…4dae`, the second `b9b74065…5779`.
+3. If the new binary is started before the upgrade height, it refuses to
+   run with `BINARY UPDATED BEFORE TRIGGER`. Put v1.0.3 back and start it.
+
+**At the height (manual swap with the systemd service from section 5)**
+
+Admin shell:
+
+```bash
+# the service stops making blocks and logs: UPGRADE "v1.1.0-quantum-vault" NEEDED at height: <HEIGHT>
+QOM_HOME=/home/qom/.qom
+sudo systemctl stop qom
+sudo -u qom cp -a "$QOM_HOME/data" "/home/qom/qom-data-backup-before-v1.1.0"
+sudo install -m 0755 /usr/local/bin/evmd-v1.1.0 /usr/local/bin/evmd
+sha256sum /usr/local/bin/evmd
+sudo systemctl start qom
+journalctl -u qom -o cat | grep -E 'applying upgrade|activated pqauth precompile'
+```
+
+Never run two `evmd` processes with the same keys (section 7.7). The data
+backup needs free disk space of about the size of `data/`.
+
+**With Cosmovisor**
+
+Place the new binary in the upgrade directory, whose name must be exactly the
+plan name, and keep automatic downloads off:
+
+```bash
+mkdir -p "$DAEMON_HOME/cosmovisor/upgrades/v1.1.0-quantum-vault/bin"
+install -m 0755 build/evmd "$DAEMON_HOME/cosmovisor/upgrades/v1.1.0-quantum-vault/bin/evmd"
+sha256sum "$DAEMON_HOME/cosmovisor/upgrades/v1.1.0-quantum-vault/bin/evmd"
+# DAEMON_ALLOW_DOWNLOAD_BINARIES=false
+```
+
+**Check**
+
+`qom` shell:
+
+```bash
+export QOM_HOME=$HOME/.qom
+evmd q evm params --home "$QOM_HOME" -o json | jq -r '.params.active_static_precompiles[]' | grep 0402
+evmd status --home "$QOM_HOME" | jq '.sync_info | {latest_block_height, catching_up}'
+```
+
+Then confirm your signing record (section 10). Blocks resume once more than
+two thirds of the voting power runs v1.1.0.
+
+**If the network agrees to abandon the upgrade**
+
+Only on an announced, coordinated decision by the validators: start
+v1.0.3 again with `--unsafe-skip-upgrades <HEIGHT>`. All validators must
+take the same path. Do not do this alone.
 
 ## 15. Troubleshooting
 
