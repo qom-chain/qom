@@ -375,9 +375,10 @@ replace (
 	github.com/99designs/keyring => github.com/cosmos/keyring v1.2.0
 	github.com/cosmos/evm => ../
 	// Live mainnet (qom_33303-1) requires the in-process CometBFT vote-extension
-	// patch (scripts/patch-cometbft-voteext.sh / scripts/prepare-evmd-build.sh)
-	// so ExtendVote and VerifyVoteExtension carry Round and VoteType. Do not
-	// commit the local replace. Do not mix this binary with stock CometBFT:
+	// patch so ExtendVote and VerifyVoteExtension carry Round and VoteType.
+	// The patched CometBFT and the qomx cosmos-sdk fork are vendored in
+	// ../third_party (see third_party/README.md) so the release build is
+	// self-contained. Do not mix this binary with stock CometBFT:
 	// a mixed validator set halts at round >= 1.
 	// use Cosmos geth fork
 	// branch: release/1.17
@@ -391,3 +392,7 @@ replace (
 )
 
 godebug default=go1.25
+
+replace github.com/cometbft/cometbft => ../third_party/cometbft-v0.39.4-voteext
+
+replace github.com/cosmos/cosmos-sdk => ../third_party/cosmos-sdk-v0.54.5-qomx
