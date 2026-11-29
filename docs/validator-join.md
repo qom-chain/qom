@@ -393,6 +393,9 @@ Notes on the other defaults:
 - The current release (`qom-v1.0.3`) replays the whole chain from block 1,
   including the activation heights 33000, 34000 and 40000. You do not need
   older releases. Do not use v1.0.0 or v1.0.1: they stop at block 40000.
+- A node that joins after the `v1.1.0-quantum-vault` upgrade height still
+  replays from genesis. It starts on v1.0.3 and switches to v1.1.0 at the
+  upgrade height, see "Joining after the upgrade height" in section 14.1.
 
 ## 5. Run the node with systemd
 
@@ -1211,6 +1214,27 @@ evmd status --home "$QOM_HOME" | jq '.sync_info | {latest_block_height, catching
 
 Then confirm your signing record (section 10). Blocks resume once more than
 two thirds of the voting power runs v1.1.0.
+
+**Joining after the upgrade height**
+
+Mainnet publishes no state-sync snapshots (section 4), so a new node, or a
+node restored from an old backup, replays the chain from genesis:
+
+1. Build both binaries (sections 3.2 and 3.3) and check their SHA-256.
+2. Start the node on **v1.0.3**. It replays blocks up to the upgrade height
+   and then halts with `UPGRADE "v1.1.0-quantum-vault" NEEDED at height:
+   <HEIGHT>`.
+3. Stop it, swap in v1.1.0 as in "At the height" above, and start it. It
+   continues from the upgrade height. With Cosmovisor this happens by
+   itself when `genesis/bin` holds v1.0.3 and
+   `upgrades/v1.1.0-quantum-vault/bin` holds v1.1.0.
+
+Do not start a node on v1.1.0 from genesis: when it replays the blocks
+between the passing of the proposal and the upgrade height, it stops with
+`BINARY UPDATED BEFORE TRIGGER`.
+A state-sync snapshot taken at or after the upgrade height can only be
+restored with v1.1.0. No such snapshot is published, and this path is not
+part of the rehearsed upgrade, so ask the validators before relying on it.
 
 **If the network agrees to abandon the upgrade**
 
