@@ -6,6 +6,25 @@ steps for every release are in
 The upstream Cosmos EVM changelog is kept in
 [docs/upstream/CHANGELOG.md](docs/upstream/CHANGELOG.md).
 
+## qom-v1.1.0
+
+- Governance software upgrade from v1.0.3, plan `v1.1.0-quantum-vault`,
+  at block height 266600 (expected around 2026-12-03 21:00 UTC). The chain
+  halts at that height and validators swap in v1.1.0
+  ([docs/validator-join.md, section 14.1](docs/validator-join.md#141-upgrade-v103-to-v110-v110-quantum-vault)).
+- Activates the post-quantum authorisation precompile at
+  `0x0000000000000000000000000000000000000402` and capped EVM
+  authorisation windows. No store migration, no validator-set or
+  consensus-parameter change.
+- The patched CometBFT and Cosmos SDK trees are vendored in `third_party/`.
+  Do not run `scripts/prepare-evmd-build.sh` for this release.
+- Reproducible build SHA-256:
+  `b9b74065e318ee39c9a715459f705f73d03e17275aeb3e0baeb9694e017d5779`
+  (Debian 13 x86_64 with the pinned toolchain, or the pinned Debian 13
+  container in docs/validator-join.md section 3.2.1; native Ubuntu builds
+  give a different hash).
+- Do not install or start it before the upgrade height.
+
 ## qom-v1.0.3
 
 - Dependency updates: Cosmos SDK v0.54.5, CometBFT v0.39.4, grpc v1.85.0,
@@ -13,6 +32,7 @@ The upstream Cosmos EVM changelog is kept in
 - No state change, no gas change, no activation height. Stop the node,
   replace the binary, restart.
 - Replays the whole chain from genesis.
+- Runs from genesis until the `v1.1.0-quantum-vault` upgrade height 266600.
 - Reproducible build SHA-256:
   `dc9ecf84ffe647582fb0faf0c012144860cfd3e5e719fdd70fe89f1cecdf4dae`
 

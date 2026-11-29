@@ -91,10 +91,14 @@ placeholder because no public peer address was set at genesis. Peers dial
 
 Every node on `qom_33303-1` must run the release binary. Build it exactly as
 described in [validator-join.md, section 3](validator-join.md#3-build-the-release-binary):
-Go 1.26.11, `CGO_ENABLED=1`, `GOMODCACHE=/var/tmp/qom-gomodcache`, the
-patched CometBFT and Cosmos SDK trees from `scripts/prepare-evmd-build.sh`,
-`go build -trimpath -buildvcs=false`, then `strip`. The section lists the
-release SHA-256.
+Go 1.26.11, `CGO_ENABLED=1`, `GOMODCACHE=/var/tmp/qom-gomodcache`,
+`go build -trimpath -buildvcs=false`, then `strip`. v1.0.3 uses the
+patched CometBFT and Cosmos SDK trees from `scripts/prepare-evmd-build.sh`.
+v1.1.0 builds from the patched trees vendored in `third_party/`; do not run
+the script for it. The release SHA-256 is reproduced only on Debian 13
+(x86_64) with the pinned package versions; on Ubuntu or other systems use
+the pinned Debian 13 container in section 3.2.1 of validator-join.md. The
+section lists the release SHA-256 values.
 
 The release carries round-aware vote extensions: they are signed and
 verified with the actual CometBFT vote round and vote type. A binary built

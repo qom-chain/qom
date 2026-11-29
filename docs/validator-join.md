@@ -159,7 +159,15 @@ Both releases are built with the same toolchain and flags, so one setup
 
 ### 3.1 Toolchain and build environment
 
-Install the build tools (Debian 13 or Ubuntu). Admin shell:
+The release SHA-256 can only be reproduced on Debian 13 (x86_64) with the
+exact C toolchain the release was built with: `gcc-14` 14.2.0-19,
+`binutils` 2.44-3 and `libc6-dev` 2.41-12+deb13u5. On Ubuntu or any other
+system, a native build always gives a different hash (for example Ubuntu
+26.04, with gcc 15.2, glibc 2.43 and binutils 2.46). There, build in the
+pinned Debian 13 container from section 3.2.1 instead of following the
+native steps below.
+
+Install the build tools (Debian 13). Admin shell:
 
 ```bash
 sudo apt-get update
@@ -220,7 +228,10 @@ run `export TMPDIR=$HOME/tmp && mkdir -p $TMPDIR` first.
 
 ### 3.2 Build v1.1.0 (upgrade release)
 
-`qom` shell:
+Run these commands in the same `qom` shell where you set the 3.1
+environment (all of its `export` lines, including
+`GOMODCACHE=/var/tmp/qom-gomodcache`). Without that environment the
+SHA-256 differs. `qom` shell:
 
 ```bash
 mkdir -p ~/qom-build && cd ~/qom-build
@@ -245,10 +256,61 @@ CometBFT and Cosmos SDK are in `third_party/` and `evmd/go.mod` already
 points at them, so the source tree builds as it is. `third_party/` holds
 exactly the code that the script produced for v1.0.3.
 
-This hash was reproduced on Debian 13 (gcc 14.2, GNU binutils 2.44). A
-different C compiler or `strip` version can produce a binary with a
-different hash. It is built from the same source, but you cannot confirm
-it byte for byte. Build on Debian 13 (x86_64) to compare hashes.
+This hash is reproduced only on Debian 13 (x86_64) with `gcc-14`
+14.2.0-19, `binutils` 2.44-3 and `libc6-dev` 2.41-12+deb13u5. A different
+C compiler, C library or `strip` version gives a different hash, even from
+the same source. A native Ubuntu build never matches. On Ubuntu or any
+other system, use the container in 3.2.1.
+
+#### 3.2.1 Build v1.1.0 in the pinned Debian 13 container (Ubuntu and other systems)
+
+This builds v1.1.0 inside a Debian 13 image pinned by digest, with the
+exact package versions above, Go 1.26.11 from go.dev (archive SHA-256
+checked) and `GOMODCACHE=/var/tmp/qom-gomodcache`. It needs Docker or
+Podman. Admin shell (or a user that may run containers):
+
+1. Clone the tag and check the commit:
+
+   ```bash
+   git clone --branch qom-v1.1.0 https://github.com/qom-chain/qom qom-v1.1.0 && cd qom-v1.1.0
+   git rev-parse HEAD
+   # 3db02f2bd150df38f869aaf0e5e8cd0d0082da5c
+   ```
+
+2. From the repository root (the `qom-v1.1.0` directory), run the build.
+   `podman run` works in place of `sudo docker run`:
+
+   ```bash
+   sudo docker run --rm -v "$PWD":/src -w /src/evmd \
+     docker.io/library/debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 \
+     bash -euo pipefail -c '
+   apt-get update -qq
+   apt-get install -y -qq gcc=4:14.2.0-1 gcc-14=14.2.0-19 binutils=2.44-3 libc6-dev=2.41-12+deb13u5 g++ make curl ca-certificates git >/dev/null
+   curl -sSLo /tmp/go.tgz https://go.dev/dl/go1.26.11.linux-amd64.tar.gz
+   echo "9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec  /tmp/go.tgz" | sha256sum -c -
+   tar -C /usr/local -xzf /tmp/go.tgz
+   export PATH=/usr/local/go/bin:$PATH GOTOOLCHAIN=local CGO_ENABLED=1 GOFLAGS= GOAMD64=v1 GOMODCACHE=/var/tmp/qom-gomodcache
+   go build -trimpath -buildvcs=false -o build/evmd ./cmd/evmd
+   strip build/evmd
+   sha256sum build/evmd'
+   ```
+
+3. The binary is `evmd/build/evmd` in the clone. The last line must print
+   `b9b74065e318ee39c9a715459f705f73d03e17275aeb3e0baeb9694e017d5779`.
+   Install it as in section 14.1 and check the SHA-256 again.
+
+Notes:
+
+- Only the source tree is mounted into the container. The Go module cache
+  (`/var/tmp/qom-gomodcache`) exists only inside the container; no host
+  directory is bind-mounted for it, and the host's module cache is not used
+  or changed.
+- Rootless Podman can leave an empty file named `oom` in the directory it
+  runs from, so `git status --porcelain` may print `?? oom`. It does not
+  affect the hash and can be deleted.
+- If `apt-get` reports that a version is not found, Debian has published
+  a newer point release. Do not remove the version pins; ask the
+  validators for an updated recipe.
 
 ### 3.3 Build v1.0.3 (until the upgrade height)
 
@@ -313,7 +375,9 @@ section 14 tell you to.
   a validator set that mixes patched and stock nodes stops at the first
   round above 0.
 - **Activation heights.** Protocol rule changes switch on at fixed block
-  heights. This release has three: 33000, 34000 and 40000. On chain
+  heights. v1.0.3 has three built-in heights: 33000, 34000 and 40000.
+  v1.1.0 also switches on at the governance upgrade height 266600 (plan
+  `v1.1.0-quantum-vault`, section 14.1). On chain
   `qom_33303-1`, the node refuses to start if a binary's built-in heights
   differ from the release values. Never build a mainnet binary with `-X`
   linker overrides.
@@ -1247,8 +1311,8 @@ take the same path. Do not do this alone.
 | Symptom | Cause and fix |
 | --- | --- |
 | `panic: pqauth: this binary has hardening v2 activation height ... but qom_33303-1 requires ...` (or the same for the validator key guard or the upstream fixes) at start | Not the release binary (built with an override or from the wrong commit). Rebuild from the release tag (section 3). |
-| `vote-extension round patch missing` at start | Built against stock CometBFT. Run `sh scripts/prepare-evmd-build.sh` before `go build`. |
-| `undefined: state.QOMXABCIVoteExtensionRoundPatched` during the build | The same: the patched CometBFT tree is missing. Run the prepare script. |
+| `vote-extension round patch missing` at start | Built against stock CometBFT. For v1.0.3, run `sh scripts/prepare-evmd-build.sh` before `go build` (section 3.3). For v1.1.0, do not run the script: rebuild from a clean checkout of tag `qom-v1.1.0`, which already uses the patched trees vendored in `third_party/` (section 3.2). |
+| `undefined: state.QOMXABCIVoteExtensionRoundPatched` during the build | The same: the patched CometBFT tree is missing. For v1.0.3, run the prepare script. For v1.1.0, use a clean checkout of tag `qom-v1.1.0` with an unmodified `evmd/go.mod`. |
 | `ML-DSA key file ... is missing, but consensus address ... has an on-chain or genesis ML-DSA binding; refusing to auto-generate a new key` | Your validator key file is gone. Restore `config/mldsa_priv_validator_key.json` from backup (7.5), mode 0600. |
 | `ML-DSA key file ... does not match the on-chain or genesis binding` | Wrong file in place, for example from another node or a new `gen-mldsa-key`. Restore the registered file. |
 | `wrong Block.Header.AppHash` / `CONSENSUS FAILURE` | Wrong binary for this height. Install the current release and restart. If the node had already stored the bad state, run `evmd rollback --home "$QOM_HOME"` once with the correct binary, then start. |

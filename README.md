@@ -25,6 +25,7 @@ is built to move to full post-quantum signing as wallets support it.
 - Hybrid post-quantum accounts: secp256k1 plus optional ML-DSA-87
 - ML-DSA-87 signed vote extensions from every validator
 - ML-DSA (Dilithium) verification precompile at `0x0000000000000000000000000000000000000401`
+- Post-quantum authorisation precompile at `0x0000000000000000000000000000000000000402`, active from the `v1.1.0-quantum-vault` upgrade at block 266600
 - Cosmos SDK staking, governance, and distribution, also reachable from the EVM through precompiles
 
 ## Documentation
