@@ -151,11 +151,13 @@ the release binary; see "Why the release binary matters" below.
 | Release | Tag | Use it | SHA-256 of `evmd` (built as below) |
 | --- | --- | --- | --- |
 | v1.0.3 | `qom-v1.0.3` | from genesis until the `v1.1.0-quantum-vault` upgrade height | `dc9ecf84ffe647582fb0faf0c012144860cfd3e5e719fdd70fe89f1cecdf4dae` |
-| v1.1.0 | `qom-v1.1.0` | from the upgrade height (see section 14) | `b9b74065e318ee39c9a715459f705f73d03e17275aeb3e0baeb9694e017d5779` |
+| v1.1.0 | `qom-v1.1.0` | current release, from the upgrade height 266600 (see section 14.1) | `b9b74065e318ee39c9a715459f705f73d03e17275aeb3e0baeb9694e017d5779` |
 
 Both releases are built with the same toolchain and flags, so one setup
-(3.1) serves both. Do **not** install v1.1.0 before the upgrade height
-(section 14).
+(3.1) serves both. The `v1.1.0-quantum-vault` upgrade ran at height
+266600 on 2026-12-03 at 21:00 UTC, so v1.1.0 is the current release. A new
+node still replays from genesis on v1.0.3 and switches to v1.1.0 when it
+halts at 266600; do **not** start it on v1.1.0 (section 14.1).
 
 ### 3.1 Toolchain and build environment
 
@@ -363,9 +365,9 @@ evmd version --long | grep -E '^(cosmos_sdk_version|go):'
 ```
 
 `evmd version` prints an empty version string for these releases. Use the
-SHA-256 to identify the binary. On a running mainnet validator, do not
-replace `/usr/local/bin/evmd` with v1.1.0 until the upgrade steps in
-section 14 tell you to.
+SHA-256 to identify the binary. On a node replaying from genesis, keep
+v1.0.3 as `/usr/local/bin/evmd` until it halts at the upgrade height 266600,
+then swap in v1.1.0 as in section 14.1.
 
 ### Why the release binary matters
 
@@ -454,12 +456,13 @@ Notes on the other defaults:
   `app.toml`.
 - Mainnet nodes do not publish state-sync snapshots, so a new node syncs
   from genesis. That takes minutes at the current chain size.
-- The current release (`qom-v1.0.3`) replays the whole chain from block 1,
-  including the activation heights 33000, 34000 and 40000. You do not need
-  older releases. Do not use v1.0.0 or v1.0.1: they stop at block 40000.
-- A node that joins after the `v1.1.0-quantum-vault` upgrade height still
-  replays from genesis. It starts on v1.0.3 and switches to v1.1.0 at the
-  upgrade height, see "Joining after the upgrade height" in section 14.1.
+- The current release is `qom-v1.1.0`, but a new node replays the chain
+  from block 1 starting on `qom-v1.0.3`, which covers the activation heights
+  33000, 34000 and 40000. You do not need older releases. Do not use v1.0.0
+  or v1.0.1: they stop at block 40000.
+- The `v1.1.0-quantum-vault` upgrade ran at height 266600 on 2026-12-03 at
+  21:00 UTC. A new node halts there on v1.0.3 and continues on v1.1.0, see
+  "Joining after the upgrade height" in section 14.1.
 
 ## 5. Run the node with systemd
 
@@ -1218,6 +1221,11 @@ the post-quantum authorisation precompile at address
 `0x0000000000000000000000000000000000000402` by adding it to the active
 EVM precompiles. It adds no store and no validator setting.
 
+**Status:** done. Proposal 5 passed on 2026-12-01 and the upgrade ran at
+height 266600 on 2026-12-03 at 21:00 UTC. Mainnet runs v1.1.0. The steps
+below are kept for reference; a node joining now follows "Joining after the
+upgrade height".
+
 **Before the height**
 
 1. Build v1.1.0 as in section 3.2 and check that the SHA-256 is
@@ -1315,7 +1323,7 @@ take the same path. Do not do this alone.
 | `undefined: state.QOMXABCIVoteExtensionRoundPatched` during the build | The same: the patched CometBFT tree is missing. For v1.0.3, run the prepare script. For v1.1.0, use a clean checkout of tag `qom-v1.1.0` with an unmodified `evmd/go.mod`. |
 | `ML-DSA key file ... is missing, but consensus address ... has an on-chain or genesis ML-DSA binding; refusing to auto-generate a new key` | Your validator key file is gone. Restore `config/mldsa_priv_validator_key.json` from backup (7.5), mode 0600. |
 | `ML-DSA key file ... does not match the on-chain or genesis binding` | Wrong file in place, for example from another node or a new `gen-mldsa-key`. Restore the registered file. |
-| `wrong Block.Header.AppHash` / `CONSENSUS FAILURE` | Wrong binary for this height. Install the current release and restart. If the node had already stored the bad state, run `evmd rollback --home "$QOM_HOME"` once with the correct binary, then start. |
+| `wrong Block.Header.AppHash` / `CONSENSUS FAILURE` | Wrong binary for this height. Install the release for that height (v1.0.3 below 266600, v1.1.0 from 266600) and restart. If the node had already stored the bad state, run `evmd rollback --home "$QOM_HOME"` once with the correct binary, then start. |
 | Logs show rejected vote extensions from your validator | Your on-chain ML-DSA-87 key does not match the running node's file, or the node runs a different release. Check section 10 and the binary SHA-256. |
 | `insufficient fee` / `gas price ... below minimum` | Use `--gas-prices 47619047619048aqomx` or higher. |
 | `out of gas` | Raise `--gas` or the `--gas-adjustment`. The full fee is charged even when out of gas. |
