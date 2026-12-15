@@ -181,10 +181,41 @@ func (evpool *Pool) AddEvidence(ev types.Evidence) error {
 func (evpool *Pool) ReportConflictingVotes(voteA, voteB *types.Vote) {
 	evpool.mtx.Lock()
 	defer evpool.mtx.Unlock()
+	// QOM (QOM-SEC-d426, node-local): record a conflicting vote's evidence
+	// only once; replays of it are ignored
+	// until the next commit, as before.
+	for _, vs := range evpool.consensusBuffer {
+		if sameConflict(vs.VoteA, vs.VoteB, voteA, voteB) {
+			return
+		}
+	}
+	if len(evpool.consensusBuffer) >= maxConsensusBufferVotes {
+		evpool.logger.Error("conflicting-vote buffer full, dropping report",
+			"height", voteA.Height, "validator", voteA.ValidatorAddress)
+		return
+	}
 	evpool.consensusBuffer = append(evpool.consensusBuffer, duplicateVoteSet{
 		VoteA: voteA,
 		VoteB: voteB,
 	})
+}
+
+// maxConsensusBufferVotes bounds the conflicting-vote buffer between commits.
+// Each validator can contribute at most a handful of distinct pairs per
+// height and round, so this is far above any honest volume.
+const maxConsensusBufferVotes = 1000
+
+func sameConflict(a1, b1, a2, b2 *types.Vote) bool {
+	if a1 == nil || b1 == nil || a2 == nil || b2 == nil {
+		return false
+	}
+	if a1.Height != a2.Height || a1.Round != a2.Round || a1.Type != a2.Type ||
+		!bytes.Equal(a1.ValidatorAddress, a2.ValidatorAddress) {
+		return false
+	}
+	x1, y1 := a1.BlockID.Key(), b1.BlockID.Key()
+	x2, y2 := a2.BlockID.Key(), b2.BlockID.Key()
+	return (x1 == x2 && y1 == y2) || (x1 == y2 && y1 == x2)
 }
 
 // CheckEvidence takes an array of evidence from a block and verifies all the evidence there.

@@ -29,7 +29,12 @@ func (h Hooks) AfterValidatorBonded(ctx context.Context, consAddr sdk.ConsAddres
 	sdkCtx := sdk.UnwrapSDKContext(ctx)
 	signingInfo, err := h.k.GetValidatorSigningInfo(ctx, consAddr)
 	if err == nil {
-		signingInfo.StartHeight = sdkCtx.BlockHeight()
+		// QOM hardening v3: a validator whose missed-block counter is already
+		// over the downtime limit does not get a fresh grace period by
+		// rebonding (otherwise jail/unjail cycling avoids the downtime slash).
+		if !(KeepStartHeightWhenOverMissed != nil && KeepStartHeightWhenOverMissed(sdkCtx) && h.k.overMissedLimit(ctx, signingInfo)) {
+			signingInfo.StartHeight = sdkCtx.BlockHeight()
+		}
 	} else {
 		signingInfo = types.NewValidatorSigningInfo(
 			consAddr,
@@ -95,4 +100,21 @@ func (h Hooks) BeforeValidatorSlashed(_ context.Context, _ sdk.ValAddress, _ sdk
 
 func (h Hooks) AfterUnbondingInitiated(_ context.Context, _ uint64) error {
 	return nil
+}
+
+// KeepStartHeightWhenOverMissed, when set and true, keeps the signing-info
+// start height on rebond while the missed-block counter is over the downtime
+// limit. QOM sets it to its hardening v3 activation check.
+var KeepStartHeightWhenOverMissed func(ctx sdk.Context) bool
+
+func (k Keeper) overMissedLimit(ctx context.Context, info types.ValidatorSigningInfo) bool {
+	window, err := k.SignedBlocksWindow(ctx)
+	if err != nil {
+		return false
+	}
+	minSigned, err := k.MinSignedPerWindow(ctx)
+	if err != nil {
+		return false
+	}
+	return info.MissedBlocksCounter > window-minSigned
 }

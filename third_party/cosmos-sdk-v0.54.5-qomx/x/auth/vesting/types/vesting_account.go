@@ -310,19 +310,20 @@ func (pva PeriodicVestingAccount) GetVestedCoins(blockTime time.Time) sdk.Coins 
 	currentPeriodStartTime := pva.StartTime
 
 	// for each period, if the period is over, add those coins as vested and check the next period.
+	vestedAcc := sdk.NewCoinsAccumulator(vestedCoins)
 	for _, period := range pva.VestingPeriods {
 		x := blockTime.Unix() - currentPeriodStartTime
 		if x < period.Length {
 			break
 		}
 
-		vestedCoins = vestedCoins.Add(period.Amount...)
+		vestedAcc.Add(period.Amount...)
 
 		// update the start time of the next period
 		currentPeriodStartTime += period.Length
 	}
 
-	return vestedCoins
+	return vestedAcc.Result()
 }
 
 // GetVestingCoins returns the total number of vesting coins. If no coins are

@@ -13,6 +13,7 @@ import (
 
 	sdkmath "cosmossdk.io/math"
 
+	"github.com/cosmos/cosmos-sdk/client"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
@@ -44,6 +45,8 @@ type pqAuthLookup interface {
 // grpcPQAuthLookup queries the node's pqauth module over the client context.
 type grpcPQAuthLookup struct {
 	qc pqauthtypes.QueryClient
+	// clientCtx answers the hardening v3 used-key store query (nil: unknown).
+	clientCtx *client.Context
 }
 
 func (l grpcPQAuthLookup) Registered(ctx context.Context, account string) (bool, error) {
@@ -77,7 +80,8 @@ func (l grpcPQAuthLookup) PubKey(ctx context.Context, account string) ([]byte, e
 }
 
 func (b *Backend) pqAuthLookup() pqAuthLookup {
-	return grpcPQAuthLookup{qc: pqauthtypes.NewQueryClient(b.ClientCtx)}
+	cc := b.ClientCtx
+	return grpcPQAuthLookup{qc: pqauthtypes.NewQueryClient(b.ClientCtx), clientCtx: &cc}
 }
 
 // checkPQAuthSenderWindow is the eth_sendRawTransaction pre-check for the
@@ -101,6 +105,10 @@ func (b *Backend) checkPQAuthSenderWindowWith(ctx context.Context, lookup pqAuth
 	// ML-DSA-87 authorisation. Lookup failures fail open (ante decides).
 	if verr := b.verifyExemptPQAuthCallRPC(ctx, lookup, sender, tx, call); verr != nil {
 		return fmt.Errorf("pq-auth: EVM window closed for ML-DSA registered account %s and the pqauth precompile call has no valid ML-DSA-87 authorisation: %w", sender.String(), verr)
+	}
+	// QOM hardening v3: same v3 exempt-call rules as the ante handler.
+	if verr := b.checkExemptPQAuthV3RPC(ctx, lookup, sender, tx, call); verr != nil {
+		return fmt.Errorf("pq-auth: EVM window closed for ML-DSA registered account %s; the pqauth precompile call is refused: %w", sender.String(), verr)
 	}
 	return nil
 }
@@ -171,6 +179,9 @@ func (b *Backend) checkPQAuthEVMWindowWith(ctx context.Context, lookup pqAuthLoo
 func (b *Backend) checkPQAuthSetCodeAuthorities(ctx context.Context, from common.Address, tx *ethtypes.Transaction) error {
 	if tx == nil || len(tx.SetCodeAuthorizations()) == 0 {
 		return nil
+	}
+	if n := len(tx.SetCodeAuthorizations()); n > evmtypes.MaxSetCodeAuthorizations {
+		return fmt.Errorf("set code tx has %d authorization tuples, permitted %d", n, evmtypes.MaxSetCodeAuthorizations)
 	}
 	return b.checkPQAuthSetCodeAuthoritiesWith(ctx, b.pqAuthLookup(), from, tx, b.hardeningV2ActiveForNextBlock(ctx))
 }

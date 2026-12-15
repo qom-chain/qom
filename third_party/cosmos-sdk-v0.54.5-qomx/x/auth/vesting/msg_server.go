@@ -170,7 +170,7 @@ func (s msgServer) CreatePeriodicVestingAccount(goCtx context.Context, msg *type
 		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "invalid start time of %d, length must be greater than 0", msg.StartTime)
 	}
 
-	var totalCoins sdk.Coins
+	totalAcc := sdk.NewCoinsAccumulator(nil)
 	for i, period := range msg.VestingPeriods {
 		if period.Length < 1 {
 			return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "invalid period length of %d in period %d, length must be greater than 0", period.Length, i)
@@ -180,8 +180,9 @@ func (s msgServer) CreatePeriodicVestingAccount(goCtx context.Context, msg *type
 			return nil, err
 		}
 
-		totalCoins = totalCoins.Add(period.Amount...)
+		totalAcc.Add(period.Amount...)
 	}
+	totalCoins := totalAcc.Result()
 
 	if s.BlockedAddr(to) {
 		return nil, errorsmod.Wrapf(sdkerrors.ErrUnauthorized, "%s is not allowed to receive funds", msg.ToAddress)

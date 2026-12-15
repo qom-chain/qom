@@ -2,6 +2,7 @@ package eip712
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -68,19 +69,69 @@ func unmarshalBytesToJSONObject(data []byte) (gjson.Result, error) {
 // them as key-value pairs of "msg{i}": {Msg}, rather than as an array of Msgs.
 // We do this to support messages with different schemas.
 func FlattenPayloadMessages(payload gjson.Result) (gjson.Result, int, error) {
-	flattened := payload
-	var err error
-
 	msgs, err := getPayloadMessages(payload)
 	if err != nil {
 		return gjson.Result{}, 0, err
 	}
 
+	// QOM hardening v3 (QOM-SEC-35/36, node-local): the upstream loop called
+	// sjson.SetRaw and gjson.Parse once per message on the whole growing
+	// payload, which scaled poorly with the message count (EIP-712 fallback for
+	// eth_secp256k1 DIRECT signatures). This
+	// builds the identical output in one pass: the per-message checks run in
+	// the same order with the same errors, the first message is appended with
+	// sjson exactly as before, and the rest are inserted where successive
+	// sjson appends would have put them (just before the closing brace).
+	// TestQOMFlattenPayloadMessagesEquivalence checks byte equality with the
+	// upstream algorithm.
+	// Top-level keys, collected once (payload.Get per message rescans the
+	// whole msgs array every time).
+	topKeys := make(map[string]struct{})
+	payload.ForEach(func(key, _ gjson.Result) bool {
+		topKeys[key.String()] = struct{}{}
+		return true
+	})
 	for i, msg := range msgs {
-		flattened, err = payloadWithNewMessage(flattened, msg, i)
+		field := msgFieldForIndex(i)
+		if _, exists := topKeys[field]; exists {
+			return gjson.Result{}, 0, errorsmod.Wrapf(
+				errortypes.ErrInvalidRequest,
+				"malformed payload received, did not expect to find key at field %v", field,
+			)
+		}
+		if !msg.IsObject() {
+			return gjson.Result{}, 0, errorsmod.Wrapf(errortypes.ErrInvalidRequest, "msg at index %d is not valid JSON: %v", i, msg)
+		}
+	}
+
+	flattened := payload
+	if len(msgs) > 0 {
+		first, err := sjson.SetRaw(payload.Raw, msgFieldForIndex(0), msgs[0].Raw)
 		if err != nil {
 			return gjson.Result{}, 0, err
 		}
+		if len(msgs) > 1 {
+			end := strings.LastIndexByte(first, '}')
+			if end < 0 {
+				return gjson.Result{}, 0, errorsmod.Wrap(errortypes.ErrJSONUnmarshal, "malformed payload object")
+			}
+			var b strings.Builder
+			size := len(first)
+			for i := 1; i < len(msgs); i++ {
+				size += len(msgs[i].Raw) + 16
+			}
+			b.Grow(size)
+			b.WriteString(first[:end])
+			for i := 1; i < len(msgs); i++ {
+				b.WriteString(",\"")
+				b.WriteString(msgFieldForIndex(i))
+				b.WriteString("\":")
+				b.WriteString(msgs[i].Raw)
+			}
+			b.WriteString(first[end:])
+			first = b.String()
+		}
+		flattened = gjson.Parse(first)
 	}
 
 	flattened, err = payloadWithoutMsgsField(flattened)

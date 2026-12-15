@@ -253,7 +253,7 @@ func NewMempool(
 				if tx == nil {
 					continue
 				}
-				errs[i] = recheckPool.Insert(context.Background(), *tx)
+				errs[i] = insertCosmosTxRecovered(logger, recheckPool, *tx)
 			}
 			return errs
 		},

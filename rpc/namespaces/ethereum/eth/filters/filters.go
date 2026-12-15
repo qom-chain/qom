@@ -173,6 +173,10 @@ func (f *Filter) Logs(ctx context.Context, logLimit int, blockLimit int64) (logs
 	}
 
 	for height := from; height <= to; height++ {
+		// QOM hardening v3: stop work for a client that went away.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		h := int64(height) //#nosec G115
 		blockRes, err := f.backend.CometBlockResultByNumber(ctx, &h)
 		if err != nil {

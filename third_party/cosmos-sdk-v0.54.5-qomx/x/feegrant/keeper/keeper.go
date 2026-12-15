@@ -30,6 +30,18 @@ type Keeper struct {
 	Schema            collections.Schema
 	FeeAllowance      collections.Map[collections.Pair[sdk.AccAddress, sdk.AccAddress], feegrant.Grant]
 	FeeAllowanceQueue collections.Map[collections.Triple[time.Time, sdk.AccAddress, sdk.AccAddress], bool]
+	// FeeAllowanceByGranter indexes allowances by (granter, grantee). QOM:
+	// maintained only while GranterIndexActive reports true.
+	FeeAllowanceByGranter collections.KeySet[collections.Pair[sdk.AccAddress, sdk.AccAddress]]
+}
+
+// GranterIndexActive, when set and true, makes the keeper maintain the
+// granter index (QOM hardening v3). nil keeps the upstream behaviour and
+// writes nothing extra, so state before the activation height is unchanged.
+var GranterIndexActive func(ctx context.Context) bool
+
+func granterIndexActive(ctx context.Context) bool {
+	return GranterIndexActive != nil && GranterIndexActive(ctx)
 }
 
 var _ ante.FeegrantKeeper = &Keeper{}
@@ -38,7 +50,7 @@ var _ ante.FeegrantKeeper = &Keeper{}
 func NewKeeper(cdc codec.BinaryCodec, storeService store.KVStoreService, ak feegrant.AccountKeeper) Keeper {
 	sb := collections.NewSchemaBuilder(storeService)
 
-	return Keeper{
+	k := Keeper{
 		cdc:          cdc,
 		storeService: storeService,
 		authKeeper:   ak,
@@ -56,7 +68,37 @@ func NewKeeper(cdc codec.BinaryCodec, storeService store.KVStoreService, ak feeg
 			collections.TripleKeyCodec(sdk.TimeKey, sdk.LengthPrefixedAddressKey(sdk.AccAddressKey), sdk.LengthPrefixedAddressKey(sdk.AccAddressKey)), // nolint: staticcheck // sdk.LengthPrefixedAddressKey is needed to retain state compatibility
 			collections.BoolValue,
 		),
+		FeeAllowanceByGranter: collections.NewKeySet(
+			sb,
+			feegrant.FeeAllowanceByGranterKeyPrefix,
+			"allowances_by_granter",
+			collections.PairKeyCodec(sdk.LengthPrefixedAddressKey(sdk.AccAddressKey), sdk.LengthPrefixedAddressKey(sdk.AccAddressKey)), // nolint: staticcheck
+		),
 	}
+	// QOM: build the schema so overlapping collection prefixes (e.g. a
+	// future upstream prefix colliding with the QOM granter index) fail at
+	// startup instead of sharing keys. No state is read or written.
+	if _, err := sb.Build(); err != nil {
+		panic(err)
+	}
+	return k
+}
+
+// BackfillGranterIndex writes the granter index for every existing allowance.
+// QOM calls it once, at the hardening v3 activation height.
+func (k Keeper) BackfillGranterIndex(ctx context.Context) error {
+	return k.FeeAllowance.Walk(ctx, nil, func(key collections.Pair[sdk.AccAddress, sdk.AccAddress], _ feegrant.Grant) (bool, error) {
+		return false, k.FeeAllowanceByGranter.Set(ctx, collections.Join(key.K2(), key.K1()))
+	})
+}
+
+// IterateGranteesByGranter walks the grantees of granter's allowances through
+// the granter index (prefix-bounded). Only valid while the index is active.
+func (k Keeper) IterateGranteesByGranter(ctx context.Context, granter sdk.AccAddress, cb func(grantee sdk.AccAddress) (stop bool, err error)) error {
+	rng := collections.NewPrefixedPairRange[sdk.AccAddress, sdk.AccAddress](granter)
+	return k.FeeAllowanceByGranter.Walk(ctx, rng, func(key collections.Pair[sdk.AccAddress, sdk.AccAddress]) (bool, error) {
+		return cb(key.K2())
+	})
 }
 
 // SetBankKeeper is a super ugly hack to not be breaking in v0.50 and v0.47
@@ -116,6 +158,11 @@ func (k Keeper) GrantAllowance(ctx context.Context, granter, grantee sdk.AccAddr
 	if err := k.FeeAllowance.Set(ctx, collections.Join(grantee, granter), grant); err != nil {
 		return err
 	}
+	if granterIndexActive(ctx) {
+		if err := k.FeeAllowanceByGranter.Set(ctx, collections.Join(granter, grantee)); err != nil {
+			return err
+		}
+	}
 
 	sdkCtx.EventManager().EmitEvent(
 		sdk.NewEvent(
@@ -165,6 +212,11 @@ func (k Keeper) revokeAllowance(ctx context.Context, granter, grantee sdk.AccAdd
 	err = k.FeeAllowance.Remove(ctx, collections.Join(grantee, granter))
 	if err != nil {
 		return err
+	}
+	if granterIndexActive(ctx) {
+		if err := k.FeeAllowanceByGranter.Remove(ctx, collections.Join(granter, grantee)); err != nil {
+			return err
+		}
 	}
 
 	exp, err := grant.ExpiresAt()
@@ -321,6 +373,11 @@ func (k Keeper) RemoveExpiredAllowances(ctx context.Context, limit int32) error 
 
 		if err := k.FeeAllowance.Remove(ctx, collections.Join(grantee, granter)); err != nil {
 			return true, err
+		}
+		if granterIndexActive(ctx) {
+			if err := k.FeeAllowanceByGranter.Remove(ctx, collections.Join(granter, grantee)); err != nil {
+				return true, err
+			}
 		}
 
 		keysToRemove = append(keysToRemove, key)

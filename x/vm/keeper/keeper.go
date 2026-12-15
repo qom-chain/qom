@@ -466,12 +466,20 @@ func (k Keeper) GetHeaderHash(ctx sdk.Context, height uint64) common.Hash {
 		attribute.Int64("height", int64(height)), //nolint:gosec // G115
 	))
 	defer span.End()
+	return k.getHeaderHashWithWindow(ctx, height, k.historyServeWindow(ctx))
+}
+
+// historyServeWindow returns the EIP-2935 ring size from params.
+func (k Keeper) historyServeWindow(ctx sdk.Context) uint64 {
 	window := uint64(types.DefaultHistoryServeWindow)
 	params := k.GetParams(ctx)
 	if params.HistoryServeWindow > 0 {
 		window = params.HistoryServeWindow
 	}
+	return window
+}
 
+func (k Keeper) getHeaderHashWithWindow(ctx sdk.Context, height, window uint64) common.Hash {
 	ringIndex := height % window
 	var key common.Hash
 	binary.BigEndian.PutUint64(key[24:], ringIndex)

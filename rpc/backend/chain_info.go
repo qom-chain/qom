@@ -170,6 +170,9 @@ func (b *Backend) GetCoinbase(ctx context.Context) (result sdk.AccAddress, err e
 	return address, nil
 }
 
+// maxFeeHistoryPercentiles matches the upstream gasprice oracle query limit.
+const maxFeeHistoryPercentiles = 100
+
 var (
 	errInvalidPercentile = fmt.Errorf("invalid reward percentile")
 	errRequestBeyondHead = fmt.Errorf("request beyond head block")
@@ -185,13 +188,25 @@ func (b *Backend) FeeHistory(
 	//nolint:gosec // unlikely
 	ctx, span := tracer.Start(ctx, "FeeHistory", trace.WithAttributes(attribute.Int64("blockCount", int64(userBlockCount)), attribute.Int64("lastBlock", int64(lastBlock))))
 	defer func() { evmtrace.EndSpanErr(span, err) }()
+	// QOM: GHSA-gmmv-9r53-wg5g (upstream fix in cosmos/evm 0.6.6 / 0.7.5,
+	// absent from v1.1.0): cap the percentile count at the upstream gas price
+	// oracle query limit and require strictly increasing values, as geth does.
+	if len(rewardPercentiles) > maxFeeHistoryPercentiles {
+		return nil, fmt.Errorf("%w: over the query limit %d", errInvalidPercentile, maxFeeHistoryPercentiles)
+	}
 	for i, p := range rewardPercentiles {
 		if p < 0 || p > 100 {
 			return nil, fmt.Errorf("%w: %f", errInvalidPercentile, p)
 		}
-		if i > 0 && p < rewardPercentiles[i-1] {
-			return nil, fmt.Errorf("%w: #%d:%f > #%d:%f", errInvalidPercentile, i-1, rewardPercentiles[i-1], i, p)
+		if i > 0 && p <= rewardPercentiles[i-1] {
+			return nil, fmt.Errorf("%w: #%d:%f >= #%d:%f", errInvalidPercentile, i-1, rewardPercentiles[i-1], i, p)
 		}
+	}
+	// QOM-SEC-47: compare blockCount in uint64 before any int64 cast, so
+	// out-of-range values get a clean error.
+	// Values above the cap are refused before any allocation.
+	if feeHistoryCap := uint64(max(b.Cfg.JSONRPC.FeeHistoryCap, 0)); uint64(userBlockCount) > feeHistoryCap { //#nosec G115 -- non-negative int32
+		return nil, fmt.Errorf("FeeHistory user block count %d higher than %d", uint64(userBlockCount), feeHistoryCap)
 	}
 	blkNumber, err := b.BlockNumber(ctx)
 	if err != nil {
@@ -242,91 +257,65 @@ func (b *Backend) FeeHistory(
 
 	// rewards should only be calculated if reward percentiles were included
 	calculateRewards := rewardCount != 0
-	const maxBlockFetchers = 4
-	for blockID := blockStart; blockID <= blockEnd; blockID += maxBlockFetchers {
-		wg := sync.WaitGroup{}
-		wgDone := make(chan bool)
-		chanErr := make(chan error)
-		for i := 0; i < maxBlockFetchers; i++ {
-			if blockID+int64(i) >= blockEnd+1 {
-				break
-			}
-			value := blockID - blockStart + int64(i)
-			if value > gomath.MaxInt32 || value < gomath.MinInt32 {
-				return nil, fmt.Errorf("integer overflow: calculated value %d exceeds int32 limits", value)
-			}
-			wg.Add(1)
-			go func(index int32) {
-				defer func() {
-					if r := recover(); r != nil {
-						err = errorsmod.Wrapf(errorsmod.ErrPanic, "%v", r)
-						b.Logger.Error("FeeHistory panicked", "error", err)
-						chanErr <- err
-					}
-					wg.Done()
-				}()
-				// fetch block
-				// CometBFT block
-				blockNum := rpctypes.BlockNumber(blockStart + int64(index))
-				cometBlock, err := b.CometBlockByNumber(ctx, blockNum)
-				if cometBlock == nil {
-					chanErr <- err
-					return
-				}
-
-				// eth block
-				ethBlock, err := b.GetBlockByNumber(ctx, blockNum, true)
-				if ethBlock == nil {
-					chanErr <- err
-					return
-				}
-
-				// CometBFT block result
-				cometBlockResult, err := b.CometBlockResultByNumber(ctx, &cometBlock.Block.Height)
-				if cometBlockResult == nil {
-					b.Logger.Debug("block result not found", "height", cometBlock.Block.Height, "error", err.Error())
-					chanErr <- err
-					return
-				}
-
-				oneFeeHistory := rpctypes.OneFeeHistory{}
-				err = b.ProcessBlocker(ctx, cometBlock, &ethBlock, rewardPercentiles, cometBlockResult, &oneFeeHistory)
-				if err != nil {
-					chanErr <- err
-					return
-				}
-
-				// copy
-				thisBaseFee[index] = (*hexutil.Big)(oneFeeHistory.BaseFee)
-				// only use NextBaseFee as last item to avoid concurrent write
-				if int(index) == len(thisBaseFee)-2 {
-					thisBaseFee[index+1] = (*hexutil.Big)(oneFeeHistory.NextBaseFee)
-				}
-				thisGasUsedRatio[index] = oneFeeHistory.GasUsedRatio
-				thisBlobBaseFee[index] = (*hexutil.Big)(oneFeeHistory.BlobBaseFee)
-				if int(index) == len(thisBlobBaseFee)-2 {
-					thisBlobBaseFee[index+1] = (*hexutil.Big)(oneFeeHistory.NextBlobBaseFee)
-				}
-				thisBlobGasUsedRatio[index] = oneFeeHistory.BlobGasUsedRatio
-				if calculateRewards {
-					for j := 0; j < rewardCount; j++ {
-						reward[index][j] = (*hexutil.Big)(oneFeeHistory.Reward[j])
-						if reward[index][j] == nil {
-							reward[index][j] = (*hexutil.Big)(big.NewInt(0))
-						}
-					}
-				}
-			}(int32(value))
+	// QOM-SEC-56: runFeeHistoryFetchers buffers one error per fetcher,
+	// waits for all of them and honours ctx cancellation, so every
+	// fetcher goroutine always exits.
+	// Error texts and null results are unchanged.
+	// (See TestQOMFeeHistoryNoGoroutineLeak.)
+	if err := runFeeHistoryFetchers(ctx, blockEnd-blockStart+1, func(index int32) error {
+		// fetch block
+		// CometBFT block
+		blockNum := rpctypes.BlockNumber(blockStart + int64(index))
+		cometBlock, err := b.CometBlockByNumber(ctx, blockNum)
+		if cometBlock == nil {
+			return feeHistoryErr(err)
 		}
-		go func() {
-			wg.Wait()
-			close(wgDone)
-		}()
-		select {
-		case <-wgDone:
-		case err := <-chanErr:
-			return nil, err
+
+		// eth block
+		ethBlock, err := b.GetBlockByNumber(ctx, blockNum, true)
+		if ethBlock == nil {
+			return feeHistoryErr(err)
 		}
+
+		// CometBFT block result
+		cometBlockResult, err := b.CometBlockResultByNumber(ctx, &cometBlock.Block.Height)
+		if cometBlockResult == nil {
+			b.Logger.Debug("block result not found", "height", cometBlock.Block.Height, "error", err.Error())
+			return feeHistoryErr(err)
+		}
+
+		oneFeeHistory := rpctypes.OneFeeHistory{}
+		err = b.ProcessBlocker(ctx, cometBlock, &ethBlock, rewardPercentiles, cometBlockResult, &oneFeeHistory)
+		if err != nil {
+			return feeHistoryErr(err)
+		}
+
+		// copy
+		thisBaseFee[index] = (*hexutil.Big)(oneFeeHistory.BaseFee)
+		// only use NextBaseFee as last item to avoid concurrent write
+		if int(index) == len(thisBaseFee)-2 {
+			thisBaseFee[index+1] = (*hexutil.Big)(oneFeeHistory.NextBaseFee)
+		}
+		thisGasUsedRatio[index] = oneFeeHistory.GasUsedRatio
+		thisBlobBaseFee[index] = (*hexutil.Big)(oneFeeHistory.BlobBaseFee)
+		if int(index) == len(thisBlobBaseFee)-2 {
+			thisBlobBaseFee[index+1] = (*hexutil.Big)(oneFeeHistory.NextBlobBaseFee)
+		}
+		thisBlobGasUsedRatio[index] = oneFeeHistory.BlobGasUsedRatio
+		if calculateRewards {
+			for j := 0; j < rewardCount; j++ {
+				reward[index][j] = (*hexutil.Big)(oneFeeHistory.Reward[j])
+				if reward[index][j] == nil {
+					reward[index][j] = (*hexutil.Big)(big.NewInt(0))
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		if errors.Is(err, errFeeHistoryNilResult) {
+			return nil, nil // unchanged: a missing block used to yield a null result
+		}
+		return nil, err
 	}
 
 	feeHistory := rpctypes.FeeHistoryResult{
@@ -375,4 +364,66 @@ func (b *Backend) SuggestGasTipCap(ctx context.Context, baseFee *big.Int) (_ *bi
 		maxDelta = 0
 	}
 	return big.NewInt(maxDelta), nil
+}
+
+// feeHistoryMaxFetchers is how many blocks FeeHistory fetches concurrently.
+const feeHistoryMaxFetchers = 4
+
+// errFeeHistoryNilResult keeps the old behaviour for a fetcher that stops
+// without an error value (it used to send a nil error, which made FeeHistory
+// return a null result with no error).
+var errFeeHistoryNilResult = errors.New("fee history: block data not available")
+
+// runFeeHistoryFetchers calls fetch(i) for i in [0, n) with at most
+// feeHistoryMaxFetchers concurrent calls per round. Every fetcher can deliver
+// its error without blocking (buffered channel), every round waits for all
+// of its fetchers before returning, and a cancelled ctx ends the wait. A
+// panic in fetch is returned as an error. No goroutine outlives the call
+// except fetchers still running when ctx is cancelled, and those finish on
+// their own because their sends never block.
+func runFeeHistoryFetchers(ctx context.Context, n int64, fetch func(index int32) error) error {
+	for start := int64(0); start < n; start += feeHistoryMaxFetchers {
+		if n > gomath.MaxInt32 {
+			return fmt.Errorf("integer overflow: calculated value %d exceeds int32 limits", n)
+		}
+		errs := make(chan error, feeHistoryMaxFetchers)
+		var wg sync.WaitGroup
+		for i := start; i < start+feeHistoryMaxFetchers && i < n; i++ {
+			wg.Add(1)
+			go func(index int32) {
+				defer wg.Done()
+				defer func() {
+					if r := recover(); r != nil {
+						errs <- errorsmod.Wrapf(errorsmod.ErrPanic, "%v", r)
+					}
+				}()
+				if err := fetch(index); err != nil {
+					errs <- err
+				}
+			}(int32(i))
+		}
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		select {
+		case err := <-errs:
+			return err
+		default:
+		}
+	}
+	return nil
+}
+
+func feeHistoryErr(err error) error {
+	if err == nil {
+		return errFeeHistoryNilResult
+	}
+	return err
 }

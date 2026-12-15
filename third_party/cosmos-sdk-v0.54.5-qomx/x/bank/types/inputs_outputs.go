@@ -17,13 +17,15 @@ func ValidateInputOutputs(input Input, outputs []Output) error {
 	}
 	totalIn = input.Coins
 
+	outAcc := sdk.NewCoinsAccumulator(totalOut)
 	for _, out := range outputs {
 		if err := out.ValidateBasic(); err != nil {
 			return err
 		}
 
-		totalOut = totalOut.Add(out.Coins...)
+		outAcc.Add(out.Coins...)
 	}
+	totalOut = outAcc.Result()
 
 	// make sure inputs and outputs match
 	if !totalIn.Equal(totalOut) {

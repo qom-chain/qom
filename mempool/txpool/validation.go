@@ -29,6 +29,8 @@ import (
 	"github.com/ethereum/go-ethereum/crypto/kzg4844"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
+
+	evmtypes "github.com/cosmos/evm/x/vm/types"
 )
 
 // blobTxMinBlobGasPrice is the big.Int version of the configured protocol
@@ -158,6 +160,13 @@ func ValidateTransaction(tx *types.Transaction, head *types.Header, signer types
 	if tx.Type() == types.SetCodeTxType {
 		if len(tx.SetCodeAuthorizations()) == 0 {
 			return fmt.Errorf("set code tx must have at least one authorization tuple")
+		}
+		// QOM hardening v3 (node-local pool policy): cap the authorization list
+		// before any authority is recovered. Every authority costs an ecrecover
+		// in pool admission and up to three more in the ante handler, and a
+		// rejected transaction pays nothing for that work.
+		if n := len(tx.SetCodeAuthorizations()); n > evmtypes.MaxSetCodeAuthorizations {
+			return fmt.Errorf("set code tx has %d authorization tuples, permitted %d", n, evmtypes.MaxSetCodeAuthorizations)
 		}
 	}
 	return nil

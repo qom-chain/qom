@@ -62,21 +62,25 @@ func (k Keeper) revokeGranterAuthorisations(ctx sdk.Context, granter sdk.AccAddr
 
 	var allowances []feeGrantRef
 	var grantErr error
-	err = k.fees.IterateAllFeeAllowances(ctx, func(grant feegrant.Grant) bool {
-		if grant.Granter != granter.String() {
+	if types.HardeningV3Active(ctx.BlockHeight()) {
+		allowances, err = k.granterFeeAllowances(ctx, granter)
+	} else {
+		err = k.fees.IterateAllFeeAllowances(ctx, func(grant feegrant.Grant) bool {
+			if grant.Granter != granter.String() {
+				return false
+			}
+			grantee, err := sdk.AccAddressFromBech32(grant.Grantee)
+			if err != nil {
+				grantErr = err
+				return true
+			}
+			allowances = append(allowances, feeGrantRef{
+				granter: append(sdk.AccAddress(nil), granter...),
+				grantee: grantee,
+			})
 			return false
-		}
-		grantee, err := sdk.AccAddressFromBech32(grant.Grantee)
-		if err != nil {
-			grantErr = err
-			return true
-		}
-		allowances = append(allowances, feeGrantRef{
-			granter: append(sdk.AccAddress(nil), granter...),
-			grantee: grantee,
 		})
-		return false
-	})
+	}
 	if err != nil {
 		return errorsmod.Wrap(err, "read fee allowances")
 	}

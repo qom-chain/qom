@@ -63,6 +63,9 @@ func (k Keeper) RegisterMLDSAKey(goCtx context.Context, msg *types.MsgRegisterML
 	if err := k.SetMLDSAPubKey(ctx, addr, msg.PubKey); err != nil {
 		return nil, errorsmod.Wrapf(err, "account %s: ML-DSA-87 public key was rejected", msg.Signer)
 	}
+	if types.HardeningV3Active(ctx.BlockHeight()) {
+		k.markAccountMLDSAKeyUsed(ctx, addr, msg.PubKey)
+	}
 
 	ctx.EventManager().EmitEvent(sdk.NewEvent(
 		types.EventTypeRegisterMLDSAKey,
@@ -95,6 +98,9 @@ func (k Keeper) RotateMLDSAKey(goCtx context.Context, msg *types.MsgRotateMLDSAK
 	if err != nil {
 		return nil, errorsmod.Wrapf(err, "account %s", msg.Signer)
 	}
+	if err := k.checkAccountRotationTarget(ctx, addr, msg.NewPubKey); err != nil {
+		return nil, err
+	}
 	if err := consumeVerifyGas(ctx); err != nil {
 		return nil, err
 	}
@@ -109,6 +115,10 @@ func (k Keeper) RotateMLDSAKey(goCtx context.Context, msg *types.MsgRotateMLDSAK
 	}
 	if err := k.ReplaceMLDSAPubKey(ctx, addr, msg.NewPubKey); err != nil {
 		return nil, err
+	}
+	if types.HardeningV3Active(ctx.BlockHeight()) {
+		k.markAccountMLDSAKeyUsed(ctx, addr, oldPub)
+		k.markAccountMLDSAKeyUsed(ctx, addr, msg.NewPubKey)
 	}
 
 	ctx.EventManager().EmitEvent(sdk.NewEvent(
@@ -161,7 +171,11 @@ func (k Keeper) RegisterValidatorMLDSAKey(goCtx context.Context, msg *types.MsgR
 		return nil, errorsmod.Wrapf(err, "validator %X", consAddr)
 	}
 
+	hardenedV3 := types.HardeningV3Active(ctx.BlockHeight())
 	if current, found := k.GetValidatorMLDSAPubKey(ctx, consAddr); found {
+		if hardenedV3 && k.IsValidatorMLDSAKeyUsed(ctx, consAddr, msg.PubKey) {
+			return nil, errorsmod.Wrapf(types.ErrMLDSAKeyReused, "consensus address %X", consAddr)
+		}
 		if len(msg.OldSignature) == 0 {
 			return nil, errorsmod.Wrapf(types.ErrInvalidProof, "consensus address %X already has an ML-DSA key; sign the replacement with that key", consAddr)
 		}
@@ -174,8 +188,14 @@ func (k Keeper) RegisterValidatorMLDSAKey(goCtx context.Context, msg *types.MsgR
 		if err := k.ReplaceValidatorMLDSAPubKey(ctx, consAddr, msg.PubKey); err != nil {
 			return nil, err
 		}
+		if hardenedV3 {
+			k.markValidatorMLDSAKeyUsed(ctx, consAddr, current)
+		}
 	} else if err := k.SetValidatorMLDSAPubKey(ctx, consAddr, msg.PubKey); err != nil {
 		return nil, err
+	}
+	if hardenedV3 {
+		k.markValidatorMLDSAKeyUsed(ctx, consAddr, msg.PubKey)
 	}
 
 	ctx.EventManager().EmitEvent(sdk.NewEvent(

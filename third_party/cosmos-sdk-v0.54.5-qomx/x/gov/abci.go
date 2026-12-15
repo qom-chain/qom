@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"cosmossdk.io/collections"
+	"cosmossdk.io/math"
 	"cosmossdk.io/log/v2"
 
 	"github.com/cosmos/cosmos-sdk/baseapp"
@@ -143,11 +144,18 @@ func EndBlocker(ctx sdk.Context, keeper *keeper.Keeper) error {
 				return err
 			}
 
+			// QOM hardening v3: a vetoed expedited proposal is rejected (and its
+			// deposit burned when burn_vote_veto is set) instead of being
+			// converted to a regular proposal with its votes deleted.
+			vetoedExpedited := proposal.Expedited && !passes && expeditedVetoRejectsActive(ctx) &&
+				tallyIsVetoed(ctx, keeper, tallyResults)
+			convertExpedited := proposal.Expedited && !vetoedExpedited
+
 			// If an expedited proposal fails, we do not want to update
 			// the deposit at this point since the proposal is converted to regular.
 			// As a result, the deposits are either deleted or refunded in all cases
 			// EXCEPT when an expedited proposal fails.
-			if !proposal.Expedited || passes {
+			if !convertExpedited || passes {
 				if burnDeposits {
 					err = keeper.DeleteAndBurnDeposits(ctx, proposal.Id)
 				} else {
@@ -215,7 +223,7 @@ func EndBlocker(ctx sdk.Context, keeper *keeper.Keeper) error {
 					tagValue = types.AttributeValueProposalFailed
 					logMsg = fmt.Sprintf("passed, but msg %d (%s) failed on execution: %s", idx, sdk.MsgTypeURL(msg), err)
 				}
-			case proposal.Expedited:
+			case convertExpedited:
 				// When expedited proposal fails, it is converted
 				// to a regular proposal. As a result, the voting period is extended, and,
 				// once the regular voting period expires again, the tally is repeated
@@ -235,6 +243,11 @@ func EndBlocker(ctx sdk.Context, keeper *keeper.Keeper) error {
 
 				tagValue = types.AttributeValueExpeditedProposalRejected
 				logMsg = "expedited proposal converted to regular"
+			case vetoedExpedited:
+				proposal.Status = v1.StatusRejected
+				proposal.FailedReason = "expedited proposal was vetoed"
+				tagValue = types.AttributeValueProposalRejected
+				logMsg = "rejected (expedited, vetoed)"
 			default:
 				proposal.Status = v1.StatusRejected
 				proposal.FailedReason = "proposal did not get enough votes to pass"
@@ -335,4 +348,38 @@ func failUnsupportedProposal(
 	)
 
 	return nil
+}
+
+// ExpeditedVetoRejects, when set, reports whether a vetoed expedited proposal
+// is rejected instead of converted to a regular proposal. QOM sets it to its
+// hardening v3 activation check; nil keeps the upstream behaviour.
+var ExpeditedVetoRejects func(ctx sdk.Context) bool
+
+func expeditedVetoRejectsActive(ctx sdk.Context) bool {
+	return ExpeditedVetoRejects != nil && ExpeditedVetoRejects(ctx)
+}
+
+// tallyIsVetoed reports whether NoWithVeto exceeded the veto threshold of the
+// votes cast (the same rule as keeper.Tally).
+func tallyIsVetoed(ctx sdk.Context, k *keeper.Keeper, t v1.TallyResult) bool {
+	params, err := k.Params.Get(ctx)
+	if err != nil {
+		return false
+	}
+	threshold, err := math.LegacyNewDecFromStr(params.VetoThreshold)
+	if err != nil {
+		return false
+	}
+	yes, ok1 := math.NewIntFromString(t.YesCount)
+	no, ok2 := math.NewIntFromString(t.NoCount)
+	abstain, ok3 := math.NewIntFromString(t.AbstainCount)
+	veto, ok4 := math.NewIntFromString(t.NoWithVetoCount)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		return false
+	}
+	total := yes.Add(no).Add(abstain).Add(veto)
+	if !total.IsPositive() {
+		return false
+	}
+	return math.LegacyNewDecFromInt(veto).Quo(math.LegacyNewDecFromInt(total)).GT(threshold)
 }

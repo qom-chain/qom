@@ -88,6 +88,10 @@ type Reactor struct {
 	intervalStatusUpdate time.Duration
 
 	metrics *Metrics
+
+	// QOM (QOM-SEC-46): the peers whose in-flight answers are tolerated after
+	// the switch to consensus.
+	switchover switchoverState
 }
 
 // NewReactorWithAddr returns new Reactor instance with local address
@@ -253,7 +257,7 @@ func (r *Reactor) GetChannels() []*p2p.ChannelDescriptor {
 			Priority:            5,
 			SendQueueCapacity:   1000,
 			RecvBufferCapacity:  50 * 4096,
-			RecvMessageCapacity: MaxMsgSize,
+			RecvMessageCapacity: RecvMessageCapacity, // QOM (QOM-SEC-46): fixed protocol bound, see qom_peer_msg_v3.go
 			MessageType:         &bcproto.Message{},
 		},
 	}
@@ -324,9 +328,14 @@ func (r *Reactor) respondToPeer(msg *bcproto.BlockRequest, src p2p.Peer) {
 }
 
 func (r *Reactor) handlePeerResponse(msg *bcproto.BlockResponse, src p2p.Peer) {
+	// QOM (QOM-SEC-46): after the switch to consensus the pool takes no more
+	// blocks; drop late answers without decoding or logging them.
+	if !r.pool.IsRunning() {
+		return
+	}
 	bi, err := types.BlockFromProto(msg.Block)
 	if err != nil {
-		r.Logger.Error("Peer sent us invalid block", "peer", src, "msg", msg, "err", err)
+		r.Logger.Error("Peer sent us invalid block", append([]any{"peer", src, "err", err}, blockResponseFingerprint(msg)...)...)
 		r.stopPeerForError(src, err)
 		return
 	}
@@ -375,6 +384,11 @@ func (r *Reactor) FilterMsgBytes(chID byte, src p2p.Peer, msgBytes []byte) error
 	// disconnected for answering our own requests. Still enforce the sig-count
 	// guard below, since any connected peer can reach this path now.
 	if !r.pool.IsRunning() {
+		// QOM (QOM-SEC-46): only peers we still had a request out to, and
+		// only for a short grace period; anything else is unsolicited.
+		if !r.switchover.inGrace(src.ID(), time.Now()) {
+			return fmt.Errorf("unsolicited BlockResponse from peer %s: blocksync finished", src.ID())
+		}
 		return validateMaxVotes(stub.BlockResponse)
 	}
 
@@ -418,7 +432,7 @@ func validateMaxVotes(br *bcproto.SigCountBlockResponse) error {
 // Receive implements Reactor by handling 4 types of messages (look below).
 func (r *Reactor) Receive(e p2p.Envelope) {
 	if err := ValidateMsg(e.Message); err != nil {
-		r.Logger.Error("Peer sent us invalid msg", "peer", e.Src, "msg", e.Message, "err", err)
+		r.Logger.Error("Peer sent us invalid msg", append([]any{"peer", e.Src, "err", err}, MsgFingerprint(e.Message)...)...)
 		r.stopPeerForError(e.Src, err)
 		return
 	}
@@ -552,6 +566,7 @@ FOR_LOOP:
 			}
 
 			r.Logger.Info("Time to switch to consensus mode!", "height", height)
+			r.switchover.record(r.pool.PendingRequestPeers(), time.Now())
 			if err := r.pool.Stop(); err != nil {
 				r.Logger.Error("Error stopping pool", "err", err)
 			}

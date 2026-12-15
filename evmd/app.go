@@ -1,6 +1,10 @@
 package evmd
 
 import (
+	"context"
+
+	gethvm "github.com/ethereum/go-ethereum/core/vm"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -378,6 +382,26 @@ func NewExampleApp(
 
 	app.FeeGrantKeeper = feegrantkeeper.NewKeeper(appCodec, runtime.NewKVStoreService(keys[feegrant.StoreKey]), app.AccountKeeper)
 
+	// QOM hardening v3: SDK fork hooks. Each is inert (upstream behaviour)
+	// until the hardening v3 activation height, so every node switches at the
+	// same block.
+	feegrantkeeper.GranterIndexActive = func(ctx context.Context) bool {
+		return pqauthtypes.HardeningV3Active(sdk.UnwrapSDKContext(ctx).BlockHeight())
+	}
+	gov.ExpeditedVetoRejects = func(ctx sdk.Context) bool {
+		return pqauthtypes.HardeningV3Active(ctx.BlockHeight())
+	}
+	stakingkeeper.ConsKeyReuseForbidden = func(ctx sdk.Context, consAddr sdk.ConsAddress) bool {
+		return pqauthtypes.HardeningV3Active(ctx.BlockHeight()) && app.SlashingKeeper.IsTombstoned(ctx, consAddr)
+	}
+	slashingkeeper.KeepStartHeightWhenOverMissed = func(ctx sdk.Context) bool {
+		return pqauthtypes.HardeningV3Active(ctx.BlockHeight())
+	}
+	gethvm.PrecompileCopyGasActive = func(evm *gethvm.EVM) bool {
+		bn := evm.Context.BlockNumber
+		return bn != nil && bn.IsInt64() && pqauthtypes.HardeningV3Active(bn.Int64())
+	}
+
 	// register the staking hooks
 	// NOTE: stakingKeeper above is passed by reference, so that it will contain these hooks
 	app.StakingKeeper.SetHooks(
@@ -545,6 +569,14 @@ func NewExampleApp(
 	if err := pqauthtypes.CheckUpstreamFixesActivationForChain(app.ChainID()); err != nil {
 		panic(err)
 	}
+	if err := pqauthtypes.CheckHardeningV3ActivationForChain(app.ChainID()); err != nil {
+		panic(err)
+	}
+	if h := pqauthtypes.HardeningV3ActivationHeight(); h == pqauthtypes.HardeningV2Disabled {
+		logger.Info("hardening v3 / GHSA-qcm4 (H3) is disabled in this build")
+	} else {
+		logger.Info("hardening v3 / GHSA-qcm4 activation height (H3)", "height", h, "qcm4_height", pqauthtypes.Qcm4FixActivationHeight(), "devnet_override", pqauthtypes.HardeningV3OverrideSet())
+	}
 	if h := pqauthtypes.UpstreamFixesActivationHeight(); h == pqauthtypes.HardeningV2Disabled {
 		logger.Info("upstream fixes are disabled in this build")
 	} else {
@@ -690,7 +722,8 @@ func NewExampleApp(
 
 		// Cosmos EVM BeginBlockers
 		erc20types.ModuleName, feemarkettypes.ModuleName,
-		evmtypes.ModuleName, // NOTE: EVM BeginBlocker must come after FeeMarket BeginBlocker
+		evmtypes.ModuleName,    // NOTE: EVM BeginBlocker must come after FeeMarket BeginBlocker
+		pqauthtypes.ModuleName, // QOM hardening v3: one-time feegrant granter index backfill
 
 		// TODO: remove no-ops? check if all are no-ops before removing
 		distrtypes.ModuleName, slashingtypes.ModuleName,

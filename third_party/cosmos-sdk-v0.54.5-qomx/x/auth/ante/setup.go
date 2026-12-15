@@ -74,9 +74,27 @@ func (sud SetUpContextDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate
 func SetGasMeter(simulate bool, ctx sdk.Context, gasLimit uint64) sdk.Context {
 	// In various cases such as simulation and during the genesis block, we do not
 	// meter any gas utilization.
-	if simulate || ctx.BlockHeight() == 0 {
+	if ctx.BlockHeight() == 0 {
 		return ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())
+	}
+	// QOM (node-local): simulation via the Simulate query
+	// is metered up to the block gas limit
+	// (the most any real transaction could use) instead of without limit.
+	// Simulation never runs in consensus, so this changes no state.
+	if simulate {
+		return ctx.WithGasMeter(storetypes.NewGasMeter(simulateGasLimit(ctx)))
 	}
 
 	return ctx.WithGasMeter(storetypes.NewGasMeter(gasLimit))
+}
+
+// DefaultSimulateGasLimit is the simulation gas limit when the consensus
+// params set no block gas limit (QOM).
+const DefaultSimulateGasLimit uint64 = 100_000_000
+
+func simulateGasLimit(ctx sdk.Context) uint64 {
+	if cp := ctx.ConsensusParams(); cp.Block != nil && cp.Block.MaxGas > 0 {
+		return uint64(cp.Block.MaxGas)
+	}
+	return DefaultSimulateGasLimit
 }

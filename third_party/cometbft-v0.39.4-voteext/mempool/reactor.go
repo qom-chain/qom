@@ -189,7 +189,7 @@ func (memR *Reactor) Receive(e p2p.Envelope) {
 					// using debug level to avoid flooding when traffic is high
 					memR.Logger.Debug(err.Error())
 				default:
-					memR.Logger.Info("Could not check tx", "tx", ntx.String(), "err", err)
+					memR.Logger.Debug("Could not check tx", "tx", ntx.String(), "err", err)
 				}
 			}
 		}

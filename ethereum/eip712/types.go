@@ -78,9 +78,19 @@ func createEIP712Types(messagePayload eip712MessagePayload) (apitypes.Types, err
 		},
 	}
 
+	// QOM hardening v3: index the top-level fields once (payload.Get per
+	// message rescans every earlier key, quadratic in the message count).
+	// First occurrence wins, as with gjson.Get.
+	fields := make(map[string]gjson.Result, messagePayload.numPayloadMsgs+8)
+	messagePayload.payload.ForEach(func(key, value gjson.Result) bool {
+		if _, ok := fields[key.String()]; !ok {
+			fields[key.String()] = value
+		}
+		return true
+	})
 	for i := 0; i < messagePayload.numPayloadMsgs; i++ {
 		field := msgFieldForIndex(i)
-		msg := messagePayload.payload.Get(field)
+		msg := fields[field]
 
 		if err := addMsgTypesToRoot(eip712Types, field, msg); err != nil {
 			return nil, err

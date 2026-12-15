@@ -118,7 +118,7 @@ func (d MLDSASigDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool,
 	if d.pq == nil {
 		return ctx, errorsmod.Wrap(sdkerrors.ErrLogic, "ML-DSA check: pqauth keeper is nil")
 	}
-	if err := d.rejectAuthzBypass(ctx, tx); err != nil {
+	if err := d.rejectAuthzBypass(ctx, tx, simulate); err != nil {
 		return ctx, err
 	}
 	if ctx.IsReCheckTx() || !ctx.IsSigverifyTx() {

@@ -65,6 +65,10 @@ func (k msgServer) CreateValidator(ctx context.Context, msg *types.MsgCreateVali
 	if _, err := k.GetValidatorByConsAddr(ctx, sdk.GetConsAddress(pk)); err == nil {
 		return nil, types.ErrValidatorPubKeyExists
 	}
+	// QOM hardening v3: a tombstoned consensus key may never be reused.
+	if ConsKeyReuseForbidden != nil && ConsKeyReuseForbidden(sdk.UnwrapSDKContext(ctx), sdk.GetConsAddress(pk)) {
+		return nil, errorsmod.Wrap(types.ErrValidatorPubKeyExists, "consensus key is tombstoned and cannot be reused")
+	}
 
 	bondDenom, err := k.BondDenom(ctx)
 	if err != nil {
@@ -609,3 +613,8 @@ func (k msgServer) UpdateParams(ctx context.Context, msg *types.MsgUpdateParams)
 
 	return &types.MsgUpdateParamsResponse{}, nil
 }
+
+// ConsKeyReuseForbidden, when set, reports whether a consensus address may not
+// be used by a new validator (QOM: tombstoned in x/slashing, from the hardening
+// v3 activation height). nil keeps the upstream behaviour.
+var ConsKeyReuseForbidden func(ctx sdk.Context, consAddr sdk.ConsAddress) bool

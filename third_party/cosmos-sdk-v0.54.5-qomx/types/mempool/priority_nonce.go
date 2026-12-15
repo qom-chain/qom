@@ -40,6 +40,11 @@ type (
 		// - if MaxTx < 0, `Insert` is a no-op.
 		MaxTx int
 
+		// MaxTxPerSender, when > 0, caps how many transactions one sender (the
+		// first signer) may hold in the mempool. A same-nonce replacement is
+		// always allowed. QOM hardening v3 (QOM-SEC-33df).
+		MaxTxPerSender int
+
 		// SignerExtractor is an implementation which retrieves signer data from an sdk.Tx
 		SignerExtractor SignerExtractionAdapter
 	}
@@ -232,6 +237,14 @@ func (mp *PriorityNonceMempool[C]) Insert(ctx context.Context, tx sdk.Tx) error 
 	}
 
 	key := txMeta[C]{nonce: nonce, priority: priority, sender: sender}
+
+	if mp.cfg.MaxTxPerSender > 0 {
+		if si, ok := mp.senderIndices[sender]; ok && si.Len() >= mp.cfg.MaxTxPerSender {
+			if _, replacing := mp.scores[txMeta[C]{nonce: nonce, sender: sender}]; !replacing {
+				return fmt.Errorf("%w: sender %s already has %d transactions in the mempool", ErrMempoolTxMaxCapacity, sender, si.Len())
+			}
+		}
+	}
 
 	senderIndex, ok := mp.senderIndices[sender]
 	if !ok {

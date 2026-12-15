@@ -309,16 +309,21 @@ func (txi *TxIndex) Search(ctx context.Context, q *query.Query) ([]*abci.TxResul
 	resultMap := make(map[string]struct{})
 RESULTS_LOOP:
 	for _, h := range filteredHashes {
-
+		// QOM-SEC-48: filteredHashes holds one entry per matching event
+		// occurrence (hash + event sequence). Deduplicate before loading, so
+		// each tx result is read and unmarshaled once, which keeps the
+		// query cost proportional to the number of matching txs.
+		// Output and order are unchanged (first occurrence wins, as before).
+		hashString := string(h)
+		if _, ok := resultMap[hashString]; ok {
+			continue
+		}
 		res, err := txi.Get(h)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get Tx{%X}: %w", h, err)
 		}
-		hashString := string(h)
-		if _, ok := resultMap[hashString]; !ok {
-			resultMap[hashString] = struct{}{}
-			results = append(results, res)
-		}
+		resultMap[hashString] = struct{}{}
+		results = append(results, res)
 		// Potentially exit early.
 		select {
 		case <-ctx.Done():

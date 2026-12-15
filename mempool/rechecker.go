@@ -3,6 +3,9 @@ package mempool
 import (
 	"fmt"
 
+	errorsmod "cosmossdk.io/errors"
+	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
+
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
@@ -77,7 +80,41 @@ func (r *TxRechecker) RecheckEVM(ctx sdk.Context, tx *ethtypes.Transaction) (sdk
 //
 // NOTE: This function is not thread safe with itself or any other Rechecker functions.
 func (r *TxRechecker) RecheckCosmos(ctx sdk.Context, tx sdk.Tx) (sdk.Context, error) {
+	// QOM hardening v3 (QOM-SEC-c704, node-local): baseapp runs message
+	// ValidateBasic before ante in every mode, including PrepareProposal, but
+	// this admission/recheck path ran ante only. A tx that fails ValidateBasic
+	// can never be proposed, so it must not be admitted or kept resident.
+	if err := validateBasicTxMsgs(tx); err != nil {
+		return sdk.Context{}, err
+	}
 	return r.recheckAnte(ctx, tx)
+}
+
+// validateBasicTxMsgs mirrors baseapp.validateBasicTxMsgs, with panics
+// converted to errors.
+func validateBasicTxMsgs(tx sdk.Tx) (err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = fmt.Errorf("panic in message ValidateBasic: %v", rec)
+		}
+	}()
+	if tx == nil {
+		return nil // left to the ante handler, as before
+	}
+	msgs := tx.GetMsgs()
+	if len(msgs) == 0 {
+		return errorsmod.Wrap(sdkerrors.ErrInvalidRequest, "must contain at least one message")
+	}
+	for _, msg := range msgs {
+		m, ok := msg.(sdk.HasValidateBasic)
+		if !ok {
+			continue
+		}
+		if err := m.ValidateBasic(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // recheckAnte calls the ante handler with a recover, converting panics into errors.

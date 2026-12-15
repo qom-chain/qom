@@ -73,6 +73,16 @@ func ConsumeMultisignatureVerificationGas(
 	params authtypes.Params, accSeq uint64,
 ) error {
 	size := sig.BitArray.Count()
+	// QOM hardening v3 (QOM-SEC-38, output-identical): ExtraBitsStored is an
+	// unchecked uint32, so Count() can exceed the bits actually stored.
+	// GetIndex returns false for every index past the stored bytes, so
+	// stopping there charges exactly the same gas, returns the same errors and
+	// panics the same way, and skips the redundant iterations.
+	if sig.BitArray != nil {
+		if stored := len(sig.BitArray.Elems) * 8; size > stored {
+			size = stored
+		}
+	}
 	sigIndex := 0
 
 	for i := 0; i < size; i++ {

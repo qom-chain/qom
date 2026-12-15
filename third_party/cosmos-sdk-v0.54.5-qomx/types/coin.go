@@ -341,27 +341,58 @@ func (coins Coins) safeAdd(coinsB Coins) (coalesced Coins) {
 		panic("Wrong argument: coins must be sorted")
 	}
 
-	uniqCoins := make(map[string]Coins, len(coins)+len(coinsB))
-	// Traverse all the coins for each of the coins and coinsB.
-	for _, cL := range []Coins{coins, coinsB} {
-		for _, c := range cL {
-			uniqCoins[c.Denom] = append(uniqCoins[c.Denom], c)
+	// QOM: linear merge of the two sorted sets. It returns exactly what the
+	// upstream map-and-sort implementation returned (same per-denom addition
+	// order, zero sums dropped, Coins{} for an empty result) without
+	// rebuilding a map and re-sorting the accumulated set on every Add, which
+	// made repeated single-coin Adds quadratic-log in the number of denoms.
+	i, j := 0, 0
+	coalesced = make(Coins, 0, len(coins)+len(coinsB))
+	for i < len(coins) || j < len(coinsB) {
+		var denom string
+		switch {
+		case i == len(coins):
+			denom = coinsB[j].Denom
+		case j == len(coinsB):
+			denom = coins[i].Denom
+		case coins[i].Denom <= coinsB[j].Denom:
+			denom = coins[i].Denom
+		default:
+			denom = coinsB[j].Denom
 		}
-	}
-
-	for denom, cL := range uniqCoins { //#nosec
+		// A denom present exactly once: 0 + c == c, so reuse the coin
+		// (math.Int is immutable) instead of allocating a new sum.
+		onlyA := i < len(coins) && coins[i].Denom == denom && (i+1 == len(coins) || coins[i+1].Denom != denom) && (j == len(coinsB) || coinsB[j].Denom != denom)
+		onlyB := j < len(coinsB) && coinsB[j].Denom == denom && (j+1 == len(coinsB) || coinsB[j+1].Denom != denom) && (i == len(coins) || coins[i].Denom != denom)
+		if onlyA || onlyB {
+			var c Coin
+			if onlyA {
+				c = coins[i]
+				i++
+			} else {
+				c = coinsB[j]
+				j++
+			}
+			if !c.IsZero() {
+				coalesced = append(coalesced, Coin{Denom: denom, Amount: c.Amount})
+			}
+			continue
+		}
 		comboCoin := Coin{Denom: denom, Amount: math.NewInt(0)}
-		for _, c := range cL {
-			comboCoin = comboCoin.Add(c)
+		for ; i < len(coins) && coins[i].Denom == denom; i++ {
+			comboCoin = comboCoin.Add(coins[i])
+		}
+		for ; j < len(coinsB) && coinsB[j].Denom == denom; j++ {
+			comboCoin = comboCoin.Add(coinsB[j])
 		}
 		if !comboCoin.IsZero() {
 			coalesced = append(coalesced, comboCoin)
 		}
 	}
-	if coalesced == nil {
+	if len(coalesced) == 0 {
 		return Coins{}
 	}
-	return coalesced.Sort()
+	return coalesced
 }
 
 // DenomsSubsetOf returns true if receiver's denom set
@@ -908,4 +939,70 @@ func ParseCoinsNormalized(coinStr string) (Coins, error) {
 		return Coins{}, err
 	}
 	return NormalizeCoins(coins), nil
+}
+
+// CoinsAccumulator sums a sequence of coin sets. After Add(set1), Add(set2), ...
+// Result returns exactly what start.Add(set1...).Add(set2...)... returns
+// (same per-denom addition order and overflow panics, zero sums dropped,
+// Coins{} for an empty non-nil result, the start value unchanged if nothing
+// was added), in O(total log n) instead of O(n) work per Add. QOM: used where
+// the SDK accumulated thousands of single-denom sets one Add at a time
+// (vesting periods, multi-send outputs).
+type CoinsAccumulator struct {
+	start Coins
+	sums  map[string]math.Int
+	added bool
+}
+
+// NewCoinsAccumulator starts from start (which must be sorted, as Add requires).
+func NewCoinsAccumulator(start Coins) *CoinsAccumulator {
+	return &CoinsAccumulator{start: start}
+}
+
+// Add adds one coin set. It panics in the same cases as Coins.Add.
+func (a *CoinsAccumulator) Add(set ...Coin) {
+	coinsB := Coins(set)
+	if !a.added {
+		if !a.start.isSorted() {
+			panic("Coins (self) must be sorted")
+		}
+		if !coinsB.isSorted() {
+			panic("Wrong argument: coins must be sorted")
+		}
+		a.sums = make(map[string]math.Int, len(a.start)+len(coinsB))
+		for _, c := range a.start {
+			a.addCoin(c)
+		}
+		a.added = true
+	} else if !coinsB.isSorted() {
+		panic("Wrong argument: coins must be sorted")
+	}
+	for _, c := range coinsB {
+		a.addCoin(c)
+	}
+}
+
+func (a *CoinsAccumulator) addCoin(c Coin) {
+	cur, ok := a.sums[c.Denom]
+	if !ok {
+		cur = math.NewInt(0)
+	}
+	a.sums[c.Denom] = Coin{Denom: c.Denom, Amount: cur}.Add(c).Amount
+}
+
+// Result returns the accumulated coins.
+func (a *CoinsAccumulator) Result() Coins {
+	if !a.added {
+		return a.start
+	}
+	out := make(Coins, 0, len(a.sums))
+	for d, amt := range a.sums { //#nosec -- sorted below
+		if !amt.IsZero() {
+			out = append(out, Coin{Denom: d, Amount: amt})
+		}
+	}
+	if len(out) == 0 {
+		return Coins{}
+	}
+	return out.Sort()
 }

@@ -48,6 +48,9 @@ func (b *Backend) Resend(ctx context.Context, args evmtypes.TransactionArgs, gas
 
 	signer := ethtypes.LatestSigner(cfg)
 
+	if err := args.CheckToTransaction(ethtypes.LegacyTxType); err != nil {
+		return common.Hash{}, err
+	}
 	matchTx := args.ToTransaction(ethtypes.LegacyTxType)
 
 	// Before replacing the old transaction, ensure the _new_ transaction fee is reasonable.
@@ -84,7 +87,7 @@ func (b *Backend) Resend(ctx context.Context, args evmtypes.TransactionArgs, gas
 			continue
 		}
 
-		if pFrom == *args.From && signer.Hash(pTx) == wantSigHash {
+		if pFrom == args.GetFrom() && signer.Hash(pTx) == wantSigHash { // QOM-SEC-55: From may be nil
 			// Match. Re-sign and send the transaction.
 			if gasPrice != nil && (*big.Int)(gasPrice).Sign() != 0 {
 				args.GasPrice = gasPrice
@@ -250,12 +253,25 @@ func (b *Backend) SetTxDefaults(ctx context.Context, args evmtypes.TransactionAr
 	if args.Nonce == nil {
 		// get the nonce from the account retriever
 		// ignore error in case tge account doesn't exist yet
-		nonce, _ := b.getAccountNonce(ctx, *args.From, true, 0, b.Logger) // #nosec G703s
+		// QOM-SEC-55: from is optional (geth uses the zero address);
+		// handle a nil From.
+		nonce, _ := b.getAccountNonce(ctx, args.GetFrom(), true, 0, b.Logger) // #nosec G703s
 		args.Nonce = (*hexutil.Uint64)(&nonce)
 	}
 
 	if args.Data != nil && args.Input != nil && !bytes.Equal(*args.Data, *args.Input) {
 		return args, errors.New("both 'data' and 'input' are set and not equal. Please use 'input' to pass transaction call data")
+	}
+
+	// QOM-SEC-55: SetCode and blob transactions need a destination, as in
+	// geth; an omitted "to" with an (even empty) authorizationList or
+	// blobVersionedHashes selects those types, so it is refused with a clean
+	// error.
+	if args.To == nil && args.AuthorizationList != nil {
+		return args, errors.New(`missing "to" in EIP-7702 transaction`)
+	}
+	if args.To == nil && args.BlobHashes != nil {
+		return args, errors.New(`missing "to" in blob transaction`)
 	}
 
 	if args.To == nil {

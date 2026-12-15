@@ -8,6 +8,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/ethereum/go-ethereum/core/vm"
 
+	pqauthtypes "github.com/cosmos/evm/x/pqauth/types"
 	"github.com/cosmos/evm/x/vm/statedb"
 
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
@@ -80,7 +81,8 @@ func (p Precompile) runNativeAction(evm *vm.EVM, contract *vm.Contract, action N
 
 	// commit the current changes in the cache ctx
 	// to get the updated state for the precompile call
-	if err := stateDB.FlushToCacheCtx(); err != nil {
+	// QOM hardening v3 (QOM-SEC-43): may defer fresh empty objects.
+	if err := stateDB.FlushBeforePrecompileCall(); err != nil {
 		return nil, err
 	}
 
@@ -107,14 +109,26 @@ func (p Precompile) runNativeAction(evm *vm.EVM, contract *vm.Contract, action N
 	}
 
 	bz, err = action(ctx)
-	if err != nil {
-		return bz, err
-	}
 
-	cost := ctx.GasMeter().GasConsumed() - initialGas
-
-	if !contract.UseGas(cost, nil, tracing.GasChangeCallPrecompiledContract) {
-		return nil, vm.ErrOutOfGas
+	if pqauthtypes.Qcm4FixActive(ctx.BlockHeight()) {
+		// GHSA-qcm4-6mc8-8gwc: charge the gas consumed by the native action on
+		// every exit path, including when the action returns an error.
+		// Success and error paths are metered the same way.
+		cost := ctx.GasMeter().GasConsumed() - initialGas
+		if !contract.UseGas(cost, nil, tracing.GasChangeCallPrecompiledContract) {
+			return nil, vm.ErrOutOfGas
+		}
+		if err != nil {
+			return bz, err
+		}
+	} else {
+		if err != nil {
+			return bz, err
+		}
+		cost := ctx.GasMeter().GasConsumed() - initialGas
+		if !contract.UseGas(cost, nil, tracing.GasChangeCallPrecompiledContract) {
+			return nil, vm.ErrOutOfGas
+		}
 	}
 
 	if balanceHandler != nil {

@@ -98,7 +98,9 @@ type stateObject struct {
 	address common.Address
 
 	// flags
-	dirtyCode      bool
+	dirtyCode bool
+	// fresh: created because the keeper had no account (QOM hardening v3)
+	fresh          bool
 	selfDestructed bool
 	newContract    bool
 }

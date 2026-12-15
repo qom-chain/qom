@@ -74,6 +74,17 @@ type StateDB struct {
 
 	stateObjects map[common.Address]*stateObject
 
+	// QOM hardening v3 (QOM-SEC-42): addresses the keeper reported missing.
+	// The keeper reads through s.ctx, which is not written while this
+	// StateDB is live (changes go to the cache context and reach s.ctx only
+	// at Commit), so a miss stays a miss. nil = cache off (DeliverTx below
+	// the hardening v3 height, where Cosmos-side KV gas can be metered).
+	accountMiss map[common.Address]struct{}
+
+	// QOM hardening v3 (QOM-SEC-43): skip fresh empty objects in the
+	// pre-precompile flushes (see isDeferrableFreshEmpty). false = off.
+	deferFreshEmpty bool
+
 	txConfig TxConfig
 
 	// The refund counter, also used by state transitioning.
@@ -85,8 +96,13 @@ type StateDB struct {
 	// Per-transaction access list
 	accessList *accessList
 
-	// The count of calls to precompiles
+	// The count of calls to precompiles (legacy, per instance; used below the
+	// GHSA-qcm4 fix activation height)
 	precompileCallsCounter uint8
+
+	// GHSA-qcm4-6mc8-8gwc: precompile call count shared with the top-level
+	// StateDB and every StateDB nested in its precompile calls.
+	precompileScope precompileCallScope
 
 	// processedEventsCount tracks how many events have been
 	// processed by BalanceHandler. Events are processed sequentially starting
@@ -193,9 +209,35 @@ func (s *StateDB) Finalise(deleteEmptyObjects bool) {
 	}
 }
 
+// precompileCallScopeKey is the sdk.Context value key of the
+// precompileCallScope of the StateDB that owns the context.
+type precompileCallScopeKey struct{}
+
+// precompileCallScope tracks the precompile calls of a top-level StateDB and
+// every StateDB nested in its precompile calls.
+type precompileCallScope struct{ calls *uint64 }
+
 // New creates a new state from a given trie.
 func New(ctx sdk.Context, keeper Keeper, txConfig TxConfig) *StateDB {
+	// A StateDB created from the context of another StateDB (e.g. by a
+	// precompile call) shares its precompile call counter. A context value
+	// does not touch state, so this is safe below the activation height too.
+	scope := precompileCallScope{calls: new(uint64)}
+	if ctx.Context() != nil {
+		if parent, ok := ctx.Value(precompileCallScopeKey{}).(precompileCallScope); ok {
+			scope = parent
+		}
+		ctx = ctx.WithValue(precompileCallScopeKey{}, scope)
+	}
+	var accountMiss map[common.Address]struct{}
+	hardened := types.IsQueryContext(ctx) || pqauthtypes.HardeningV3Active(ctx.BlockHeight())
+	if hardened {
+		accountMiss = make(map[common.Address]struct{})
+	}
 	return &StateDB{
+		accountMiss:          accountMiss,
+		deferFreshEmpty:      hardened,
+		precompileScope:      scope,
 		keeper:               keeper,
 		ctx:                  ctx,
 		stateObjects:         make(map[common.Address]*stateObject),
@@ -396,9 +438,15 @@ func (s *StateDB) getStateObject(addr common.Address) *stateObject {
 	if obj := s.stateObjects[addr]; obj != nil {
 		return obj
 	}
+	if _, miss := s.accountMiss[addr]; miss {
+		return nil
+	}
 	// If no live objects are available, load it from keeper
 	account := s.keeper.GetAccount(s.ctx, addr)
 	if account == nil {
+		if s.accountMiss != nil {
+			s.accountMiss[addr] = struct{}{}
+		}
 		return nil
 	}
 	// Insert into the live set
@@ -412,6 +460,8 @@ func (s *StateDB) getOrNewStateObject(addr common.Address) *stateObject {
 	stateObject := s.getStateObject(addr)
 	if stateObject == nil {
 		stateObject = s.createObject(addr)
+		// the keeper has no account for addr (QOM-SEC-43, see isDeferrableFreshEmpty)
+		stateObject.fresh = true
 	}
 	return stateObject
 }
@@ -474,6 +524,23 @@ func (s *StateDB) AddPrecompileFn(snapshot int) error {
 	// Upstream fix: check the limit before updating the counter, so that
 	// rejected calls leave the counter unchanged.
 	// Reverted precompile calls still count against the limit.
+	if pqauthtypes.Qcm4FixActive(s.ctx.BlockHeight()) {
+		// GHSA-qcm4-6mc8-8gwc: one shared limit for the whole precompile call tree.
+		if s.precompileScope.calls == nil {
+			s.precompileScope.calls = new(uint64)
+		}
+		if *s.precompileScope.calls >= uint64(types.MaxPrecompileCalls) {
+			return fmt.Errorf("max calls to precompiles (%d) reached", types.MaxPrecompileCalls)
+		}
+		s.journal.append(precompileCallChange{
+			snapshot:                snapshot,
+			prevEvents:              prevEvents,
+			prevProcessedEventCount: s.processedEventsCount,
+		})
+		*s.precompileScope.calls++
+		return nil
+	}
+
 	fixed := pqauthtypes.UpstreamFixesActive(s.ctx.BlockHeight())
 	if fixed && s.precompileCallsCounter >= types.MaxPrecompileCalls {
 		return fmt.Errorf("max calls to precompiles (%d) reached", types.MaxPrecompileCalls)
@@ -787,7 +854,19 @@ func (s *StateDB) Commit() error {
 // This function is used before any precompile call to make sure the cacheCtx
 // is updated with the latest changes within the tx (StateDB's journal entries).
 func (s *StateDB) FlushToCacheCtx() error {
-	if err := s.commitWithCtx(s.cacheCtx); err != nil {
+	return s.flushToCacheCtx(false)
+}
+
+// FlushBeforePrecompileCall is FlushToCacheCtx for the flush a stateful
+// precompile does before it runs. Unlike FlushToCacheCtx (also used as the
+// final write of a nested EVM call made from a precompile), it may defer
+// fresh empty objects to the final Commit (QOM-SEC-43, see isDeferrableFreshEmpty).
+func (s *StateDB) FlushBeforePrecompileCall() error {
+	return s.flushToCacheCtx(s.deferFreshEmpty)
+}
+
+func (s *StateDB) flushToCacheCtx(deferFresh bool) error {
+	if err := s.writeDirties(s.cacheCtx, deferFresh); err != nil {
 		return err
 	}
 
@@ -801,8 +880,38 @@ func (s *StateDB) FlushToCacheCtx() error {
 // commitWithCtx writes the dirty states to keeper
 // using the provided context
 func (s *StateDB) commitWithCtx(ctx sdk.Context) error {
+	return s.writeDirties(ctx, false)
+}
+
+// Deferred flush (FlushBeforePrecompileCall). QOM hardening v3 (QOM-SEC-43): every flush rewrote the whole dirty
+// set, and a precompile revert rolls the cache store back to before its
+// flush, so the pre-call flushes skip objects that need no write yet.
+// Fresh addresses that were only touched
+// leave empty objects that do not exist in the
+// store. Such an object (created here because the keeper had no account;
+// still nonce 0, zero balance, no code, no storage, not self-destructed) is
+// not written by the pre-call flushes; the final Commit writes it exactly as
+// before. A precompile can only observe the difference as "no auth account"
+// instead of "empty auth account with zero balance" for an address that
+// holds nothing. Active in query contexts, and in DeliverTx only from the
+// hardening v3 height (it can change account-number allocation order).
+func isDeferrableFreshEmpty(obj *stateObject) bool {
+	if !obj.fresh || obj.selfDestructed || len(obj.dirtyStorage) > 0 || len(obj.code) > 0 || obj.dirtyCode {
+		return false
+	}
+	acct := obj.account
+	if acct.Nonce != 0 || (acct.Balance != nil && !acct.Balance.IsZero()) || (len(acct.CodeHash) != 0 && !types.IsEmptyCodeHash(acct.CodeHash)) {
+		return false
+	}
+	return acct.lockedBalance == nil || acct.lockedBalance.Sign() == 0
+}
+
+func (s *StateDB) writeDirties(ctx sdk.Context, deferFresh bool) error {
 	for _, addr := range s.journal.sortedDirties() {
 		obj := s.stateObjects[addr]
+		if deferFresh && isDeferrableFreshEmpty(obj) {
+			continue
+		}
 		if obj.selfDestructed {
 			// For EIP-6780 same-tx self-destruct: persist code+account first so DeleteAccount's
 			// IsContract check can verify it, then immediately delete everything

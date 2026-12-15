@@ -256,17 +256,25 @@ func (k Keeper) EthCall(c context.Context, req *types.EthCallRequest) (_ *types.
 		return nil, status.Error(codes.InvalidArgument, "empty request")
 	}
 
-	ctx := sdk.UnwrapSDKContext(c)
+	ctx := types.MarkQueryContext(sdk.UnwrapSDKContext(c))
 	ctx, span := ctx.StartSpan(tracer, "EthCall", trace.WithAttributes(attribute.String("proposer", req.ProposerAddress.String())))
 	defer func() { evmtrace.EndSpanErr(span, err) }()
 
 	var overrides *rpctypes.StateOverride
 	if len(req.Overrides) > 0 {
 		overrides = new(rpctypes.StateOverride)
+		if len(req.Overrides) > MaxOverrideBytes {
+			return nil, checkStateOverrides(req.Overrides, nil)
+		}
 		if err := json.Unmarshal(req.Overrides, overrides); err != nil {
 			return nil, status.Error(codes.InvalidArgument, fmt.Sprintf("invalid state overrides format: %s", err.Error()))
 		}
+		if err := checkStateOverrides(req.Overrides, overrides); err != nil {
+			return nil, err
+		}
 	}
+	// QOM hardening v3 (node-local): never trust the caller's gas cap.
+	req.GasCap = clampQueryGasCap(req.GasCap)
 
 	var args types.TransactionArgs
 	err = json.Unmarshal(req.Args, &args)
@@ -290,11 +298,30 @@ func (k Keeper) EthCall(c context.Context, req *types.EthCallRequest) (_ *types.
 	msg := args.ToMessage(cfg.BaseFee, false, false)
 	txConfig := statedb.NewEmptyTxConfig()
 
+	// QOM hardening v3 (QOM-SEC-42): abort the EVM when the caller's request
+	// context ends (JSON-RPC evm-timeout / client disconnect) instead of
+	// running to gas exhaustion.
+	ctx, slot := types.WithEVMCancelSlot(ctx)
+	if done := c.Done(); done != nil {
+		finished := make(chan struct{})
+		defer close(finished)
+		go func() {
+			select {
+			case <-done:
+				slot.Cancel()
+			case <-finished:
+			}
+		}()
+	}
+
 	// pass false to not commit StateDB
 	stateDB := statedb.New(ctx, &k, txConfig)
 	res, err := k.ApplyMessageWithConfig(ctx, stateDB, *msg, nil, false, false, cfg, txConfig, false, overrides)
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
+	}
+	if slot.Cancelled() {
+		return nil, status.Error(codes.DeadlineExceeded, "eth_call aborted: request context ended")
 	}
 
 	return res, nil
@@ -302,7 +329,29 @@ func (k Keeper) EthCall(c context.Context, req *types.EthCallRequest) (_ *types.
 
 // EstimateGas implements eth_estimateGas rpc api.
 func (k Keeper) EstimateGas(c context.Context, req *types.EthCallRequest) (_ *types.EstimateGasResponse, err error) {
-	return k.EstimateGasInternal(c, req, types.RPC)
+	// QOM hardening v3: tag the RPC estimate (not the internal callers) as a
+	// query, and give it a deadline that aborts the running EVM and stops the
+	// binary search (QOM-SEC-C). The caller's own context (JSON-RPC
+	// timeout, client disconnect) cancels it too.
+	ctx, slot := types.WithEVMCancelSlot(types.MarkQueryContext(sdk.UnwrapSDKContext(c)))
+	timer := time.NewTimer(MaxEstimateGasDuration)
+	defer timer.Stop()
+	finished := make(chan struct{})
+	defer close(finished)
+	go func() {
+		select {
+		case <-c.Done():
+			slot.Cancel()
+		case <-timer.C:
+			slot.Cancel()
+		case <-finished:
+		}
+	}()
+	res, err := k.EstimateGasInternal(ctx, req, types.RPC)
+	if slot.Cancelled() {
+		return nil, status.Error(codes.DeadlineExceeded, "eth_estimateGas aborted: deadline exceeded or request cancelled")
+	}
+	return res, err
 }
 
 // EstimateGasInternal returns the gas estimation for the corresponding request.
@@ -322,10 +371,18 @@ func (k Keeper) EstimateGasInternal(c context.Context, req *types.EthCallRequest
 	var overrides *rpctypes.StateOverride
 	if len(req.Overrides) > 0 {
 		overrides = new(rpctypes.StateOverride)
+		if len(req.Overrides) > MaxOverrideBytes {
+			return nil, checkStateOverrides(req.Overrides, nil)
+		}
 		if err := json.Unmarshal(req.Overrides, overrides); err != nil {
 			return nil, status.Error(codes.InvalidArgument, fmt.Sprintf("invalid state overrides format: %s", err.Error()))
 		}
+		if err := checkStateOverrides(req.Overrides, overrides); err != nil {
+			return nil, err
+		}
 	}
+	// QOM hardening v3 (node-local): never trust the caller's gas cap.
+	req.GasCap = clampQueryGasCap(req.GasCap)
 
 	if req.GasCap < ethparams.TxGas {
 		return nil, status.Errorf(codes.InvalidArgument, "gas cap cannot be lower than %d", ethparams.TxGas)
@@ -388,7 +445,7 @@ func (k Keeper) EstimateGasInternal(c context.Context, req *types.EthCallRequest
 	if msg.GasFeeCap.BitLen() != 0 {
 		baseDenom := types.GetEVMCoinDenom()
 
-		balance := k.bankWrapper.SpendableCoin(ctx, sdk.AccAddress(args.From.Bytes()), baseDenom)
+		balance := k.bankWrapper.SpendableCoin(ctx, sdk.AccAddress(args.GetFrom().Bytes()), baseDenom) // QOM-SEC-55: From may be nil (geth: zero address)
 		available := balance.Amount
 		transfer := "0"
 		if args.Value != nil {
@@ -416,7 +473,13 @@ func (k Keeper) EstimateGasInternal(c context.Context, req *types.EthCallRequest
 	// so we don't wrap them with the gRPC status code
 
 	// create a helper to check if a gas allowance results in an executable transaction
+	cancelSlot := types.EVMCancelSlotFrom(ctx)
 	executable := func(gas uint64) (vmError bool, rsp *types.MsgEthereumTxResponse, err error) {
+		// QOM hardening v3 (claim C): stop between iterations once the RPC
+		// deadline fired; a cancelled EVM's result must never be used.
+		if cancelSlot.Cancelled() {
+			return true, nil, status.Error(codes.DeadlineExceeded, "eth_estimateGas aborted")
+		}
 		// update the message with the new gas value
 		msg.GasLimit = gas
 
@@ -444,6 +507,9 @@ func (k Keeper) EstimateGasInternal(c context.Context, req *types.EthCallRequest
 		// pass false to not commit StateDB
 		stateDB := statedb.New(tmpCtx, &k, txConfig)
 		rsp, err = k.ApplyMessageWithConfig(tmpCtx, stateDB, *msg, nil, false, false, cfg, txConfig, false, overrides)
+		if cancelSlot.Cancelled() {
+			return true, nil, status.Error(codes.DeadlineExceeded, "eth_estimateGas aborted")
+		}
 		if err != nil {
 			if errors.Is(err, core.ErrIntrinsicGas) || errors.Is(err, core.ErrFloorDataGas) {
 				return true, nil, nil // Special case, raise gas limit
@@ -527,7 +593,7 @@ func (k Keeper) TraceTx(c context.Context, req *types.QueryTraceTxRequest) (_ *t
 		return nil, status.Error(codes.InvalidArgument, "empty request")
 	}
 
-	ctx := sdk.UnwrapSDKContext(c)
+	ctx := types.MarkQueryContext(sdk.UnwrapSDKContext(c))
 	ctx, span := ctx.StartSpan(tracer, "TraceTx", trace.WithAttributes(
 		attribute.Int64("block_number", req.BlockNumber),
 		attribute.String("block_hash", req.BlockHash),
@@ -537,6 +603,10 @@ func (k Keeper) TraceTx(c context.Context, req *types.QueryTraceTxRequest) (_ *t
 
 	if req.TraceConfig != nil && req.TraceConfig.Limit < 0 {
 		return nil, status.Errorf(codes.InvalidArgument, "output limit cannot be negative, got %d", req.TraceConfig.Limit)
+	}
+
+	if err := checkTraceConfig(req.TraceConfig); err != nil {
+		return nil, err
 	}
 
 	if len(req.Predecessors) > maxTracePredecessors {
@@ -642,7 +712,7 @@ func (k Keeper) TraceBlock(c context.Context, req *types.QueryTraceBlockRequest)
 		return nil, status.Error(codes.InvalidArgument, "empty request")
 	}
 
-	ctx := sdk.UnwrapSDKContext(c)
+	ctx := types.MarkQueryContext(sdk.UnwrapSDKContext(c))
 	ctx, span := ctx.StartSpan(tracer, "TraceBlock", trace.WithAttributes(
 		attribute.Int64("block_number", req.BlockNumber),
 		attribute.String("block_hash", req.BlockHash),
@@ -652,6 +722,13 @@ func (k Keeper) TraceBlock(c context.Context, req *types.QueryTraceBlockRequest)
 
 	if req.TraceConfig != nil && req.TraceConfig.Limit < 0 {
 		return nil, status.Errorf(codes.InvalidArgument, "output limit cannot be negative, got %d", req.TraceConfig.Limit)
+	}
+
+	if err := checkTraceConfig(req.TraceConfig); err != nil {
+		return nil, err
+	}
+	if len(req.Txs) > MaxTraceBlockTxs {
+		return nil, status.Errorf(codes.InvalidArgument, "too many transactions to trace: %d, limit %d", len(req.Txs), MaxTraceBlockTxs)
 	}
 
 	// get the context of block beginning
@@ -720,7 +797,7 @@ func (k Keeper) TraceCall(c context.Context, req *types.QueryTraceCallRequest) (
 		return nil, status.Error(codes.InvalidArgument, "empty request")
 	}
 
-	ctx := sdk.UnwrapSDKContext(c)
+	ctx := types.MarkQueryContext(sdk.UnwrapSDKContext(c))
 	ctx, span := ctx.StartSpan(tracer, "TraceCall", trace.WithAttributes(
 		attribute.Int64("block_number", req.BlockNumber),
 		attribute.String("block_hash", req.BlockHash),
@@ -771,6 +848,8 @@ func (k Keeper) TraceCall(c context.Context, req *types.QueryTraceCallRequest) (
 	nonce := k.GetNonce(ctx, args.GetFrom())
 	args.Nonce = (*hexutil.Uint64)(&nonce)
 	// Fill in default values for missing transaction fields (gas, gasPrice, value, etc.)
+	// QOM hardening v3 (node-local): never trust the caller's gas cap.
+	req.GasCap = clampQueryGasCap(req.GasCap)
 	if err := args.CallDefaults(req.GasCap, baseFee, types.GetEthChainConfig().ChainID); err != nil {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
@@ -811,6 +890,9 @@ func (k *Keeper) traceTx(
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
+	// QOM hardening v3 (node-local): no on-chain tx can exceed the block gas
+	// limit, so a larger gas limit only comes from a crafted query.
+	msg.GasLimit = min(msg.GasLimit, QueryGasCeiling)
 	// Attach the signed tx so the pqauth precompile (0x0402) traces the same
 	// way it executed in DeliverTx (see ApplyTransaction).
 	ctx = types.ContextWithEthereumTx(ctx, tx)
@@ -835,19 +917,20 @@ func (k *Keeper) traceTxWithMsg(
 	defer func() { evmtrace.EndSpanErr(span, err) }()
 	// Assemble the structured logger or the JavaScript tracer
 	var (
-		tracer           *tracers.Tracer
-		overrides        *ethparams.ChainConfig
-		jsonTracerConfig json.RawMessage
-		timeout          = defaultTraceTimeout
+		tracer    *tracers.Tracer
+		overrides *ethparams.ChainConfig
+		timeout   = defaultTraceTimeout
 	)
 
 	if traceConfig == nil {
 		traceConfig = &types.TraceConfig{}
 	}
 
-	if traceConfig != nil && traceConfig.TracerJsonConfig != "" {
-		// ignore error. default to no traceConfig
-		_ = json.Unmarshal([]byte(traceConfig.TracerJsonConfig), &jsonTracerConfig)
+	// QOM hardening v3: the config is parsed once, by the tracer constructor
+	// (the upstream pre-parse here discarded its result). Validate it here
+	// too, since traceTxWithMsg is reachable from every trace entry point.
+	if err := checkTraceConfig(traceConfig); err != nil {
+		return nil, err
 	}
 
 	if traceConfig.Overrides != nil {
@@ -898,19 +981,49 @@ func (k *Keeper) traceTxWithMsg(
 	deadlineCtx, cancel := context.WithTimeout(ctx.Context(), timeout)
 	defer cancel()
 
+	// QOM hardening v3: meter what the tracer retains, and stop feeding it
+	// (and skip building its result) once the budget or the deadline is hit.
+	budget := &traceBudget{
+		limit:       MaxTraceRetainedBytes,
+		structLog:   traceConfig.Tracer == "",
+		withMemory:  traceConfig.EnableMemory,
+		withStack:   !traceConfig.DisableStack,
+		withRetData: traceConfig.EnableReturnData,
+	}
+	stopFn := tracer.Stop
+	// QOM hardening v3 (QOM-SEC-42): the deadline must also abort the EVM;
+	// stopping the tracer alone let the loop run to gas exhaustion.
+	ctx, evmSlot := types.WithEVMCancelSlot(ctx)
 	go func() {
 		<-deadlineCtx.Done()
 		if errors.Is(deadlineCtx.Err(), context.DeadlineExceeded) {
-			tracer.Stop(errors.New("execution timeout"))
+			budget.stop(errTraceTimeout)
+			evmSlot.Cancel()
+			// Some native tracers (keccak256PreimageTracer) have no Stop; an
+			// unguarded call here would panic in this goroutine, so it is
+			// guarded (QOM-SEC-34).
+			if stopFn != nil {
+				stopFn(errTraceTimeout)
+			}
 		}
 	}()
 
 	// Build EVM execution context
 	ctx = buildTraceCtx(ctx, msg.GasLimit)
 	stateDB := statedb.New(ctx, k, txConfig)
-	_, err = k.ApplyMessageWithConfig(ctx, stateDB, *msg, tracer.Hooks, commitMessage, false, cfg, txConfig, false, nil)
+	// noopTracer retains nothing, so it is not metered (its no-op hooks
+	// would otherwise be charged as if they kept frames); the deadline still
+	// aborts the EVM through evmSlot.
+	hooks := tracer.Hooks
+	if traceConfig == nil || traceConfig.Tracer != "noopTracer" {
+		hooks = budget.wrap(hooks)
+	}
+	_, err = k.ApplyMessageWithConfig(ctx, stateDB, *msg, hooks, commitMessage, false, cfg, txConfig, false, nil)
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
+	}
+	if berr := budget.Err(); berr != nil {
+		return nil, status.Error(codes.ResourceExhausted, berr.Error())
 	}
 
 	var result interface{}

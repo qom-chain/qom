@@ -615,9 +615,25 @@ func cosmosPoolConfig(
 		return shouldReplace
 	}
 
+	// QOM hardening v3 (QOM-SEC-33df, node-local): mempool.max-txs = 0 used
+	// to mean an unbounded Cosmos pool. Use a finite default, and cap what a
+	// single sender can keep resident (the EVM pool's per-account queue is 64).
+	if maxTxs == 0 {
+		maxTxs = DefaultCosmosPoolMaxTx
+	}
 	config.MaxTx = maxTxs
+	if config.MaxTxPerSender == 0 {
+		config.MaxTxPerSender = DefaultCosmosPoolMaxTxPerSender
+	}
 	return config
 }
+
+const (
+	// DefaultCosmosPoolMaxTx is used when mempool.max-txs is 0.
+	DefaultCosmosPoolMaxTx = 10_000
+	// DefaultCosmosPoolMaxTxPerSender caps resident Cosmos txs per sender.
+	DefaultCosmosPoolMaxTxPerSender = 64
+)
 
 func onTransactionReplace(
 	reapList *reaplist.ReapList,

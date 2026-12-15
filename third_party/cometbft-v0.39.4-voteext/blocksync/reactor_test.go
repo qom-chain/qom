@@ -558,9 +558,12 @@ func TestFilterMsgBytes(t *testing.T) {
 			// After catching up, the pool stops but in-flight responses from our
 			// own requests arrive after the switch to consensus. The peer is
 			// honest and must not be disconnected.
+			// QOM-SEC-46: a late response is allowed only from a peer that
+			// had a request outstanding at the switch, within the grace window.
 			name: "allows late BlockResponse after pool stops for consensus switch",
 			setup: func(t *testing.T) *Reactor {
 				r := newFilterReactor(t, true)
+				r.switchover.record([]p2p.ID{unexpected}, time.Now())
 				require.NoError(t, r.pool.Stop())
 				return r
 			},
@@ -569,11 +572,37 @@ func TestFilterMsgBytes(t *testing.T) {
 			bytesFn: blockResponseBytes,
 		},
 		{
+			name: "rejects unsolicited BlockResponse after pool stops (QOM-SEC-46)",
+			setup: func(t *testing.T) *Reactor {
+				r := newFilterReactor(t, true)
+				require.NoError(t, r.pool.Stop())
+				return r
+			},
+			chID:      BlocksyncChannel,
+			peer:      unexpected,
+			bytesFn:   blockResponseBytes,
+			expectErr: "blocksync finished",
+		},
+		{
+			name: "rejects late BlockResponse after the grace window (QOM-SEC-46)",
+			setup: func(t *testing.T) *Reactor {
+				r := newFilterReactor(t, true)
+				r.switchover.record([]p2p.ID{unexpected}, time.Now().Add(-2*unsolicitedGrace))
+				require.NoError(t, r.pool.Stop())
+				return r
+			},
+			chID:      BlocksyncChannel,
+			peer:      unexpected,
+			bytesFn:   blockResponseBytes,
+			expectErr: "blocksync finished",
+		},
+		{
 			// Any connected peer can reach this path once the pool is stopped,
 			// so the sig-count guard must still apply here.
 			name: "rejects oversized BlockResponse after pool stops for consensus switch",
 			setup: func(t *testing.T) *Reactor {
 				r := newFilterReactor(t, true)
+				r.switchover.record([]p2p.ID{unexpected}, time.Now())
 				require.NoError(t, r.pool.Stop())
 				return r
 			},

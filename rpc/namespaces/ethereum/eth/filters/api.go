@@ -268,6 +268,12 @@ func (api *PublicFilterAPI) NewBlockFilter() rpc.ID {
 //
 // https://github.com/ethereum/wiki/wiki/JSON-RPC#eth_newfilter
 func (api *PublicFilterAPI) NewFilter(criteria filters.FilterCriteria) (rpc.ID, error) {
+	addrs, err := CheckFilterAddresses(criteria.Addresses)
+	if err != nil {
+		return "", err
+	}
+	criteria.Addresses = addrs
+
 	api.filtersMu.Lock()
 	defer api.filtersMu.Unlock()
 
@@ -289,6 +295,9 @@ func (api *PublicFilterAPI) NewFilter(criteria filters.FilterCriteria) (rpc.ID, 
 func (api *PublicFilterAPI) GetLogs(ctx context.Context, crit filters.FilterCriteria) (_ []*ethtypes.Log, err error) {
 	ctx, span := tracer.Start(ctx, "GetLogs")
 	defer func() { evmtrace.EndSpanErr(span, err) }()
+	if crit.Addresses, err = CheckFilterAddresses(crit.Addresses); err != nil {
+		return nil, err
+	}
 	var filter *Filter
 	if crit.BlockHash != nil {
 		// Block filter requested, construct a single-shot filter

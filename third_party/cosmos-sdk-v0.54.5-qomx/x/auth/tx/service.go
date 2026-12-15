@@ -250,6 +250,15 @@ func (s txServer) TxEncodeAmino(_ context.Context, req *txtypes.TxEncodeAminoReq
 		return nil, status.Error(codes.InvalidArgument, "invalid empty tx json")
 	}
 
+	// QOM: bound legacy amino conversion nesting before decoding
+	// (the depth is checked with one linear scan).
+	if len(req.AminoJson) > MaxAminoTxBytes {
+		return nil, status.Errorf(codes.InvalidArgument, "amino json is %d bytes, maximum %d", len(req.AminoJson), MaxAminoTxBytes)
+	}
+	if err := checkJSONDepth([]byte(req.AminoJson), MaxAminoJSONDepth); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
 	var stdTx legacytx.StdTx // nolint:staticcheck // legacy testing
 	err := s.clientCtx.LegacyAmino.UnmarshalJSON([]byte(req.AminoJson), &stdTx)
 	if err != nil {
@@ -291,6 +300,10 @@ func (s txServer) TxDecode(_ context.Context, req *txtypes.TxDecodeRequest) (*tx
 func (s txServer) TxDecodeAmino(_ context.Context, req *txtypes.TxDecodeAminoRequest) (*txtypes.TxDecodeAminoResponse, error) {
 	if req.AminoBinary == nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid empty tx bytes")
+	}
+
+	if len(req.AminoBinary) > MaxAminoTxBytes {
+		return nil, status.Errorf(codes.InvalidArgument, "amino binary is %d bytes, maximum %d", len(req.AminoBinary), MaxAminoTxBytes)
 	}
 
 	var stdTx legacytx.StdTx // nolint:staticcheck // legacy testing
@@ -337,4 +350,42 @@ func parseOrderBy(orderBy txtypes.OrderBy) string {
 	default:
 		return "" // Defaults to CometBFT's default, which is `asc` now.
 	}
+}
+
+const (
+	// MaxAminoTxBytes bounds TxEncodeAmino / TxDecodeAmino input (QOM).
+	MaxAminoTxBytes = 32 * 1024
+	// MaxAminoJSONDepth bounds JSON nesting for TxEncodeAmino (QOM).
+	MaxAminoJSONDepth = 64
+)
+
+// checkJSONDepth scans b once and fails if object/array nesting exceeds max,
+// ignoring brackets inside strings.
+func checkJSONDepth(b []byte, max int) error {
+	depth, inString, escaped := 0, false, false
+	for _, c := range b {
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > max {
+				return fmt.Errorf("json nesting exceeds %d levels", max)
+			}
+		case '}', ']':
+			depth--
+		}
+	}
+	return nil
 }

@@ -3,6 +3,8 @@ package statesync
 import (
 	"context"
 	"errors"
+	"fmt"
+	"github.com/cosmos/gogoproto/proto"
 	"sort"
 	"time"
 
@@ -114,7 +116,7 @@ func (r *Reactor) Receive(e p2p.Envelope) {
 		if errors.Is(err, ErrExceedsMaxSnapshotChunks) {
 			r.syncer.RejectPeer(e.Src)
 		}
-		r.Logger.Error("Invalid message", "peer", e.Src, "msg", e.Message, "err", err)
+		r.Logger.Error("Invalid message", "peer", e.Src, "err", err, "msg_type", fmt.Sprintf("%T", e.Message), "msg_size", proto.Size(e.Message))
 		r.Switch.StopPeerForError(e.Src, err)
 		return
 	}

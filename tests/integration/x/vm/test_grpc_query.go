@@ -1222,8 +1222,8 @@ func (s *KeeperTestSuite) TestTraceTx() {
 			getPredecessors: func() []*types.MsgEthereumTx {
 				return nil
 			},
-			expPass:       true,
-			expectedTrace: "[]",
+			// QOM hardening v3 trace budget: JavaScript tracers are disabled.
+			expPass: false,
 		},
 		{
 			msg: "default tracer with predecessors",
@@ -1563,8 +1563,8 @@ func (s *KeeperTestSuite) TestTraceBlock() {
 			getAdditionalTxs: func() []*types.MsgEthereumTx {
 				return nil
 			},
-			expPass:       true,
-			traceResponse: "[{\"result\":[]}]",
+			// QOM hardening v3 trace budget: JavaScript tracers are disabled.
+			expPass: false,
 		},
 		{
 			msg: "tracer with multiple transactions",
@@ -1623,9 +1623,9 @@ func (s *KeeperTestSuite) TestTraceBlock() {
 			getAdditionalTxs: func() []*types.MsgEthereumTx {
 				return nil
 			},
-			expPass: true,
-			traceResponse: "[{\"error\":\"rpc error: code = Internal desc = ReferenceError: invalid_tracer is not" +
-				" defined",
+			// QOM hardening v3 trace budget: non-native tracers are refused
+			// for the whole request instead of per transaction.
+			expPass: false,
 		},
 	}
 
@@ -1802,8 +1802,8 @@ func (s *KeeperTestSuite) TestTraceCall() {
 					Tracer: "{data: [], fault: function(log) {}, step: function(log) { if(log.op.toString() == \"CALL\") this.data.push(log.stack.peek(0)); }, result: function() { return this.data; }}",
 				}
 			},
-			expPass:       true,
-			traceResponse: "[",
+			// QOM hardening v3 trace budget: JavaScript tracers are disabled.
+			expPass: false,
 		},
 		{
 			msg: "trace simple value transfer",

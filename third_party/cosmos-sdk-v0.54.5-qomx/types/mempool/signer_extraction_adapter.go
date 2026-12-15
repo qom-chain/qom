@@ -55,12 +55,29 @@ func (DefaultSignerExtractionAdapter) GetSigners(tx sdk.Tx) ([]SignerData, error
 		return nil, err
 	}
 
+	// QOM hardening v3 (QOM-SEC-41, node-local): a signer info may omit the
+	// public key (the account's key is already on chain), which is handled
+	// here without dereferencing it. Signer infos
+	// are positionally aligned with the message signers (SetPubKeyDecorator
+	// relies on the same alignment), so fall back to that address.
+	var msgSigners [][]byte
 	signers := make([]SignerData, len(sigs))
 	for i, sig := range sigs {
-		signers[i] = NewSignerData(
-			sig.PubKey.Address().Bytes(),
-			sig.Sequence,
-		)
+		var addr []byte
+		if sig.PubKey != nil {
+			addr = sig.PubKey.Address().Bytes()
+		} else {
+			if msgSigners == nil {
+				if msgSigners, err = sigTx.GetSigners(); err != nil {
+					return nil, err
+				}
+			}
+			if i >= len(msgSigners) {
+				return nil, fmt.Errorf("signer info %d has no public key and no matching message signer", i)
+			}
+			addr = msgSigners[i]
+		}
+		signers[i] = NewSignerData(addr, sig.Sequence)
 	}
 
 	return signers, nil

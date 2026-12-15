@@ -2,6 +2,7 @@ package consensus
 
 import (
 	"fmt"
+	"github.com/cosmos/gogoproto/proto"
 	"reflect"
 	"sync"
 	"sync/atomic"
@@ -257,7 +258,7 @@ func (conR *Reactor) Receive(e p2p.Envelope) {
 	}
 
 	if err = msg.ValidateBasic(); err != nil {
-		conR.Logger.Error("Peer sent us invalid msg", "peer", e.Src, "msg", e.Message, "err", err)
+		conR.Logger.Error("Peer sent us invalid msg", "peer", e.Src, "err", err, "msg_type", fmt.Sprintf("%T", e.Message), "msg_size", proto.Size(e.Message))
 		conR.Switch.StopPeerForError(e.Src, err)
 		return
 	}
@@ -276,7 +277,7 @@ func (conR *Reactor) Receive(e p2p.Envelope) {
 		case *NewRoundStepMessage:
 			initialHeight := conR.initialHeight.Load()
 			if err = msg.ValidateHeight(initialHeight); err != nil {
-				conR.Logger.Error("Peer sent us invalid msg", "peer", e.Src, "msg", msg, "err", err)
+				conR.Logger.Error("Peer sent us invalid msg", "peer", e.Src, "err", err, "msg_type", fmt.Sprintf("%T", msg))
 				conR.Switch.StopPeerForError(e.Src, err)
 				return
 			}
@@ -628,7 +629,15 @@ OUTER_LOOP:
 		if part, continueLoop := pickPartToSend(logger, conR.conS.blockStore, &rs, ps, prs); part != nil {
 			// part is not nil: we either succeed in sending it,
 			// or we were instructed not to sleep (busy-waiting)
-			if ps.SendPartSetHasPart(part, prs) || continueLoop {
+			if ps.SendPartSetHasPart(part, prs) {
+				continue OUTER_LOOP
+			}
+			if continueLoop {
+				// QOM (QOM-SEC-00c8): Send returns false at once when the
+				// peer never advertised the data channel, so retry after a
+				// short pause rather than immediately. A full send queue
+				// already blocks inside Send, so the pause costs nothing there.
+				time.Sleep(conR.conS.config.PeerGossipSleepDuration)
 				continue OUTER_LOOP
 			}
 		} else if continueLoop {
@@ -645,7 +654,10 @@ OUTER_LOOP:
 		proposalToSend := rs.Proposal != nil && !prs.Proposal
 
 		if heightRoundMatch && proposalToSend {
-			ps.SendProposalSetHasProposal(logger, &rs, prs)
+			if !ps.SendProposalSetHasProposal(logger, &rs, prs) {
+				// QOM (QOM-SEC-00c8): see above.
+				time.Sleep(conR.conS.config.PeerGossipSleepDuration)
+			}
 			continue OUTER_LOOP
 		}
 
@@ -1253,7 +1265,7 @@ func (ps *PeerState) SendProposalSetHasProposal(
 	logger log.Logger,
 	rs *cstypes.RoundState,
 	prs *cstypes.PeerRoundState,
-) {
+) (sent bool) {
 	// Proposal: share the proposal metadata with peer.
 	logger.Debug("Sending proposal", "height", prs.Height, "round", prs.Round)
 	if ps.peer.Send(p2p.Envelope{
@@ -1262,6 +1274,7 @@ func (ps *PeerState) SendProposalSetHasProposal(
 	}) {
 		// NOTE[ZM]: A peer might have received different proposal msg so this Proposal msg will be rejected!
 		ps.SetHasProposal(rs.Proposal)
+		sent = true
 	}
 
 	// ProposalPOL: lets peer know which POL votes we have so far.
@@ -1279,6 +1292,7 @@ func (ps *PeerState) SendProposalSetHasProposal(
 			},
 		})
 	}
+	return sent
 }
 
 // sendVoteSetHasVote sends the vote to the peer.

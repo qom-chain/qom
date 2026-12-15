@@ -338,10 +338,10 @@ func (s *TestSuite) TestFeeHistory() {
 		{
 			"fail - can't get params ",
 			func(_ sdk.AccAddress) {
-				var header metadata.MD
-				QueryClient := s.backend.QueryClient.QueryClient.(*mocks.EVMQueryClient)
+				// QOM-SEC-47: the block-count cap is checked before any
+				// query, so with FeeHistoryCap = 0 the call fails without
+				// reaching Params; no Params expectation is registered.
 				s.backend.Cfg.JSONRPC.FeeHistoryCap = 0
-				RegisterParamsError(QueryClient, &header, ethrpc.BlockNumber(1).Int64())
 			},
 			1,
 			-1,
@@ -353,10 +353,10 @@ func (s *TestSuite) TestFeeHistory() {
 		{
 			"fail - user block count higher than max block count ",
 			func(_ sdk.AccAddress) {
-				var header metadata.MD
-				QueryClient := s.backend.QueryClient.QueryClient.(*mocks.EVMQueryClient)
+				// QOM-SEC-47: the block-count cap is checked before any
+				// query, so with FeeHistoryCap = 0 the call fails without
+				// reaching Params; no Params expectation is registered.
 				s.backend.Cfg.JSONRPC.FeeHistoryCap = 0
-				RegisterParams(QueryClient, &header, ethrpc.BlockNumber(1).Int64())
 			},
 			1,
 			-1,

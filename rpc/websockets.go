@@ -529,6 +529,11 @@ func (api *pubSubAPI) subscribeLogs(wsConn *wsConn, subID rpc.ID, extra any) (co
 				return nil, errors.New("invalid addresses; must be address or array of addresses")
 			}
 		}
+		addrs, err := rpcfilters.CheckFilterAddresses(crit.Addresses)
+		if err != nil {
+			return nil, err
+		}
+		crit.Addresses = addrs
 
 		if params["topics"] != nil {
 			topics, ok := params["topics"].([]any)

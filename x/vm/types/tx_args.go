@@ -194,6 +194,40 @@ func (args *TransactionArgs) ToMessage(baseFee *big.Int, skipNonceCheck, skipTra
 
 // ToTransaction converts the arguments to a transaction.
 // This assumes that setDefaults has been called.
+// CheckToTransaction reports the fields ToTransaction would dereference while
+// nil for the type it would select (QOM-SEC-55). It is used by the
+// JSON-RPC paths only; ToTransaction itself is unchanged, so nothing that
+// builds or executes MsgEthereumTx in consensus changes.
+func (args *TransactionArgs) CheckToTransaction(defaultType int) error {
+	if args.Nonce == nil {
+		return errors.New("missing transaction nonce")
+	}
+	if args.Gas == nil {
+		return errors.New("missing transaction gas")
+	}
+	usedType := types.LegacyTxType
+	switch {
+	case args.AuthorizationList != nil || defaultType == types.SetCodeTxType:
+		usedType = types.SetCodeTxType
+	case args.BlobHashes != nil || defaultType == types.BlobTxType:
+		usedType = types.BlobTxType
+	case args.MaxFeePerGas != nil || defaultType == types.DynamicFeeTxType:
+		usedType = types.DynamicFeeTxType
+	case args.AccessList != nil || defaultType == types.AccessListTxType:
+		usedType = types.AccessListTxType
+	}
+	if args.GasPrice != nil {
+		usedType = types.LegacyTxType
+	}
+	switch usedType {
+	case types.SetCodeTxType, types.BlobTxType:
+		if args.To == nil {
+			return errors.New(`missing "to" in SetCode or blob transaction`)
+		}
+	}
+	return nil
+}
+
 func (args *TransactionArgs) ToTransaction(defaultType int) *types.Transaction {
 	usedType := types.LegacyTxType
 	switch {

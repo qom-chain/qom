@@ -34,6 +34,7 @@ var (
 	_ module.HasABCIGenesis      = AppModule{}
 	_ appmodule.AppModule        = AppModule{}
 	_ appmodule.HasEndBlocker    = AppModule{}
+	_ appmodule.HasBeginBlocker  = AppModule{}
 )
 
 // AppModuleBasic implements the stateless module methods.
@@ -132,6 +133,12 @@ func (AppModule) GenerateGenesisState(simState *module.SimulationState) {
 // WeightedOperations returns no simulation operations.
 func (AppModule) WeightedOperations(_ module.SimulationState) []simtypes.WeightedOperation {
 	return nil
+}
+
+// BeginBlock backfills the feegrant granter index once at the hardening v3
+// activation height. It does nothing below it.
+func (am AppModule) BeginBlock(ctx context.Context) error {
+	return am.keeper.BeginBlock(sdk.UnwrapSDKContext(ctx))
 }
 
 // EndBlock runs the validator ML-DSA key guard. It must be ordered before the

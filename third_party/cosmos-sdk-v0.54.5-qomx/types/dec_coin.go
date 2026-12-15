@@ -203,12 +203,15 @@ func (coins DecCoins) String() string {
 		return ""
 	}
 
-	out := ""
-	for _, coin := range coins {
-		out += fmt.Sprintf("%v,", coin.String())
+	var out strings.Builder
+	for i, coin := range coins {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		out.WriteString(coin.String())
 	}
 
-	return out[:len(out)-1]
+	return out.String()
 }
 
 // TruncateDecimal returns the coins with truncated decimals and returns the
@@ -218,10 +221,14 @@ func (coins DecCoins) TruncateDecimal() (truncatedCoins Coins, changeCoins DecCo
 	for _, coin := range coins {
 		truncated, change := coin.TruncateDecimal()
 		if !truncated.IsZero() {
-			truncatedCoins = truncatedCoins.Add(truncated)
+			if n := len(truncatedCoins); n > 0 && truncatedCoins[n-1].Denom < truncated.Denom {
+				truncatedCoins = append(truncatedCoins, truncated)
+			} else {
+				truncatedCoins = truncatedCoins.Add(truncated)
+			}
 		}
 		if !change.IsZero() {
-			changeCoins = changeCoins.Add(change)
+			changeCoins = appendDecCoinSorted(changeCoins, change)
 		}
 	}
 
@@ -371,7 +378,7 @@ func (coins DecCoins) MulDec(d math.LegacyDec) DecCoins {
 		}
 
 		if !product.IsZero() {
-			res = res.Add(product)
+			res = appendDecCoinSorted(res, product)
 		}
 	}
 
@@ -395,7 +402,7 @@ func (coins DecCoins) MulDecTruncate(d math.LegacyDec) DecCoins {
 		}
 
 		if !product.IsZero() {
-			res = res.Add(product)
+			res = appendDecCoinSorted(res, product)
 		}
 	}
 
@@ -418,7 +425,7 @@ func (coins DecCoins) QuoDec(d math.LegacyDec) DecCoins {
 		}
 
 		if !quotient.IsZero() {
-			res = res.Add(quotient)
+			res = appendDecCoinSorted(res, quotient)
 		}
 	}
 
@@ -442,7 +449,7 @@ func (coins DecCoins) QuoDecTruncate(d math.LegacyDec) DecCoins {
 		}
 
 		if !quotient.IsZero() {
-			res = res.Add(quotient)
+			res = appendDecCoinSorted(res, quotient)
 		}
 	}
 
@@ -675,4 +682,16 @@ func ParseDecCoins(coinsStr string) (DecCoins, error) {
 	}
 
 	return newDecCoins, nil
+}
+
+// appendDecCoinSorted returns res.Add(c) for a non-zero c. When c sorts after
+// every coin in res (always the case when walking a valid, sorted DecCoins),
+// the result is res with c appended, so it appends in place instead of
+// rebuilding the whole set (QOM: the rebuild made scalar DecCoins operations
+// quadratic in the number of denoms). Otherwise it falls back to Add.
+func appendDecCoinSorted(res DecCoins, c DecCoin) DecCoins {
+	if n := len(res); n == 0 || res[n-1].Denom < c.Denom {
+		return append(res, c)
+	}
+	return res.Add(c)
 }

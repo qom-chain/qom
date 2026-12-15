@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"context"
 	"fmt"
 	"math/big"
 
@@ -126,6 +127,17 @@ func (k *Keeper) NewEVM(
 //  2. The requested height is from an previous height from the same chain epoch
 //  3. The requested height is from a height greater than the latest one
 func (k Keeper) GetHashFn(ctx sdk.Context) vm.GetHashFunc {
+	// QOM hardening v3 (QOM-SEC-40, output-identical): every in-range
+	// BLOCKHASH reads the history window once per EVM instance instead of
+	// on every call. Historical hashes cannot change while one EVM
+	// instance runs (the EIP-2935 history slots are written only in
+	// BeginBlock, and this read never went through the StateDB), so the
+	// window is read once and results are memoised per height.
+	var (
+		historyCache  map[uint64]common.Hash
+		historyWindow uint64
+	)
+	memo := perOpCacheActive(ctx)
 	return func(height uint64) common.Hash {
 		h, err := utils.SafeInt64(height)
 		if err != nil {
@@ -160,7 +172,19 @@ func (k Keeper) GetHashFn(ctx sdk.Context) vm.GetHashFunc {
 		case ctx.BlockHeight() > h:
 			// Case 2: The requested height is historical, query EIP-2935 contract storage for that
 			// see: https://github.com/cosmos/evm/issues/406
-			return k.GetHeaderHash(ctx, height)
+			if !memo {
+				return k.GetHeaderHash(ctx, height)
+			}
+			if hh, ok := historyCache[height]; ok {
+				return hh
+			}
+			if historyCache == nil {
+				historyCache = make(map[uint64]common.Hash)
+				historyWindow = k.historyServeWindow(ctx)
+			}
+			hh := k.getHeaderHashWithWindow(ctx, height, historyWindow)
+			historyCache[height] = hh
+			return hh
 		default:
 			// Case 3: The requested height is greater than the latest one, return empty hash
 			return common.Hash{}
@@ -415,6 +439,8 @@ func (k *Keeper) ApplyMessageWithConfig(ctx sdk.Context, stateDB *statedb.StateD
 	}
 	ethCfg := types.GetEthChainConfig()
 	evm := k.NewEVMWithOverridePrecompiles(ctx, msg, cfg, tracingHooks, stateDB, overrides == nil)
+	// QOM hardening v3 (QOM-SEC-42): let a query deadline abort this EVM.
+	types.EVMCancelSlotFrom(ctx).Register(evm.Cancel)
 	// Gas limit suffices for the floor data cost (EIP-7623)
 	rules := ethCfg.Rules(evm.Context.BlockNumber, true, evm.Context.Time)
 	if overrides != nil {
@@ -425,6 +451,11 @@ func (k *Keeper) ApplyMessageWithConfig(ctx sdk.Context, stateDB *statedb.StateD
 			if precompile, found := k.precompiles[address]; found {
 				precompiles[address] = precompile
 			}
+		}
+		// QOM hardening v3 (claim C): overrides are already capped at the
+		// keeper entry; do not start applying them for a cancelled request.
+		if types.EVMCancelSlotFrom(ctx).Cancelled() {
+			return nil, errorsmod.Wrap(context.Canceled, "state override not applied: request cancelled")
 		}
 		if err := overrides.Apply(stateDB, precompiles); err != nil {
 			return nil, errorsmod.Wrap(err, "failed to apply state override")

@@ -162,6 +162,10 @@ func (d EVMWindowDecorator) checkSetCodeAuthorities(ctx sdk.Context, ethMsg *evm
 	if ethTx == nil {
 		return nil
 	}
+	if n := len(ethTx.SetCodeAuthorizations()); n > evmtypes.MaxSetCodeAuthorizations &&
+		(ctx.IsCheckTx() || ctx.IsReCheckTx() || pqauthtypes.HardeningV3Active(ctx.BlockHeight())) {
+		return errorsmod.Wrapf(errortypes.ErrInvalidRequest, "EIP-7702 SetCode transaction has %d authorizations, permitted %d", n, evmtypes.MaxSetCodeAuthorizations)
+	}
 	for _, auth := range ethTx.SetCodeAuthorizations() {
 		authority, err := auth.Authority()
 		if err != nil {
@@ -313,7 +317,13 @@ func (d EVMWindowDecorator) verifyExemptCall(ctx sdk.Context, sender sdk.AccAddr
 		return errorsmod.Wrap(errortypes.ErrLogic, "EVM chain ID is not configured")
 	}
 	var secpPub []byte
+	if err := d.checkExemptFeeBound(ctx, ethTx); err != nil {
+		return err
+	}
 	if call.Selector == evmtypes.PQAuthRotateSelector {
+		if err := d.checkExemptRotateTarget(ctx, sender, call.NewPubKey); err != nil {
+			return err
+		}
 		if d.ak == nil {
 			return errorsmod.Wrap(errortypes.ErrLogic, "account keeper is nil")
 		}

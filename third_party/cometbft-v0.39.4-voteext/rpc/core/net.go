@@ -117,11 +117,13 @@ func (env *Environment) GenesisChunked(_ *rpctypes.Context, chunk uint) (*ctypes
 		return nil, fmt.Errorf("service configuration error, there are no chunks")
 	}
 
-	id := int(chunk)
-
-	if id > len(env.genChunks)-1 {
-		return nil, fmt.Errorf("there are %d chunks, %d is invalid", len(env.genChunks)-1, id)
+	// QOM: compare in uint before casting, so every out-of-range chunk
+	// index gets a clean error.
+	// (Valid indexes are unaffected.)
+	if chunk > uint(len(env.genChunks)-1) {
+		return nil, fmt.Errorf("there are %d chunks, %d is invalid", len(env.genChunks)-1, chunk)
 	}
+	id := int(chunk)
 
 	return &ctypes.ResultGenesisChunk{
 		TotalChunks: len(env.genChunks),

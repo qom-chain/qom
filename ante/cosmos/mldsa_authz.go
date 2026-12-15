@@ -24,7 +24,7 @@ const maxAuthzDepth = 7
 // cannot stop a MsgGrant or MsgExec in the same transaction. Those messages
 // are rejected together. GenericAuthorization stays rejected after
 // registration as well: one type URL is broad enough to recreate the bypass.
-func (d MLDSASigDecorator) rejectAuthzBypass(ctx sdk.Context, tx sdk.Tx) error {
+func (d MLDSASigDecorator) rejectAuthzBypass(ctx sdk.Context, tx sdk.Tx, simulate bool) error {
 	msgs := tx.GetMsgs()
 	registering := make(map[string]struct{})
 	privileged := false
@@ -47,10 +47,23 @@ func (d MLDSASigDecorator) rejectAuthzBypass(ctx sdk.Context, tx sdk.Tx) error {
 	if privileged && usesAuthz {
 		return errorsmod.Wrap(sdkerrors.ErrUnauthorized, "ML-DSA registration, rotation, and validator-key messages must be their own transaction; they cannot be combined with MsgGrant or MsgExec")
 	}
-	return d.rejectGenericAuth(ctx, msgs, registering, 1)
+	// QOM hardening v3 (QOM-SEC-51): one grant read per (grantee, granter,
+	// msg type) per tx. Each read charges KV gas, so caching changes the gas a
+	// DeliverTx consumes: it is a consensus rule from the hardening v3 height.
+	// Below it the cache is used only in CheckTx/ReCheckTx (never in simulate),
+	// where it can only lower gas, so the mempool is never stricter than the
+	// next block and gas estimates still match DeliverTx.
+	var cache map[authzLookupKey]bool
+	if pqauthtypes.HardeningV3Active(ctx.BlockHeight()) || ((ctx.IsCheckTx() || ctx.IsReCheckTx()) && !simulate) {
+		cache = make(map[authzLookupKey]bool)
+	}
+	return d.rejectGenericAuth(ctx, msgs, registering, 1, cache)
 }
 
-func (d MLDSASigDecorator) rejectGenericAuth(ctx sdk.Context, msgs []sdk.Msg, registering map[string]struct{}, depth int) error {
+// authzLookupKey identifies one grant record.
+type authzLookupKey struct{ grantee, granter, msgType string }
+
+func (d MLDSASigDecorator) rejectGenericAuth(ctx sdk.Context, msgs []sdk.Msg, registering map[string]struct{}, depth int, cache map[authzLookupKey]bool) error {
 	if depth >= maxAuthzDepth {
 		return errorsmod.Wrapf(sdkerrors.ErrUnauthorized, "found more nested msgs than permitted; got: %d, expected: <%d", depth, maxAuthzDepth)
 	}
@@ -80,7 +93,7 @@ func (d MLDSASigDecorator) rejectGenericAuth(ctx sdk.Context, msgs []sdk.Msg, re
 			if err != nil {
 				return err
 			}
-			if err := d.rejectGenericAuth(ctx, inners, registering, depth+1); err != nil {
+			if err := d.rejectGenericAuth(ctx, inners, registering, depth+1, cache); err != nil {
 				return err
 			}
 			for _, inner := range inners {
@@ -95,8 +108,7 @@ func (d MLDSASigDecorator) rejectGenericAuth(ctx sdk.Context, msgs []sdk.Msg, re
 					if d.authz == nil {
 						return errorsmod.Wrapf(sdkerrors.ErrUnauthorized, "account %s has a registered ML-DSA-87 key; MsgExec was rejected because the authz keeper is not available to check for GenericAuthorization", granter)
 					}
-					authorization, _ := d.authz.GetAuthorization(ctx, grantee, granter, sdk.MsgTypeURL(inner))
-					if _, ok := authorization.(*authz.GenericAuthorization); ok {
+					if d.isGenericAuthorization(ctx, grantee, granter, sdk.MsgTypeURL(inner), cache) {
 						return errorsmod.Wrapf(sdkerrors.ErrUnauthorized, "account %s has a registered ML-DSA-87 key and cannot be spent through GenericAuthorization", granter)
 					}
 				}
@@ -104,6 +116,24 @@ func (d MLDSASigDecorator) rejectGenericAuth(ctx sdk.Context, msgs []sdk.Msg, re
 		}
 	}
 	return nil
+}
+
+// isGenericAuthorization reports whether grantee holds a GenericAuthorization
+// from granter for msgType, reading the grant at most once per tx when cache
+// is non-nil.
+func (d MLDSASigDecorator) isGenericAuthorization(ctx sdk.Context, grantee, granter sdk.AccAddress, msgType string, cache map[authzLookupKey]bool) bool {
+	key := authzLookupKey{grantee: string(grantee), granter: string(granter), msgType: msgType}
+	if cache != nil {
+		if generic, ok := cache[key]; ok {
+			return generic
+		}
+	}
+	authorization, _ := d.authz.GetAuthorization(ctx, grantee, granter, msgType)
+	_, generic := authorization.(*authz.GenericAuthorization)
+	if cache != nil {
+		cache[key] = generic
+	}
+	return generic
 }
 
 // messageSigners returns the accounts that authorize msg. Authz uses the

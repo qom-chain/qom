@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	gomath "math"
 	"math/big"
 	"time"
 
@@ -332,7 +333,12 @@ func (b *Backend) GetTxByTxIndex(ctx context.Context, height int64, index uint) 
 	ctx, span := tracer.Start(ctx, "GetTxByTxIndex", trace.WithAttributes(attribute.Int64("height", height), attribute.Int64("index", int64(index))))
 	defer func() { evmtrace.EndSpanErr(span, err) }()
 
-	int32Index := int32(index) //#nosec G115 -- checked for int overflow already
+	// QOM-SEC-50: bound the index before casting it to int32.
+	// Out of range is "not found".
+	if uint64(index) > gomath.MaxInt32 {
+		return nil, fmt.Errorf("tx index %d out of range", index)
+	}
+	int32Index := int32(index) //#nosec G115 -- bounded above
 	if b.Indexer != nil {
 		return b.Indexer.GetByBlockAndIndex(height, int32Index)
 	}
@@ -386,6 +392,15 @@ func (b *Backend) GetTransactionByBlockAndIndex(ctx context.Context, block *cmtr
 	ctx, span := tracer.Start(ctx, "GetTransactionByBlockAndIndex", trace.WithAttributes(attribute.Int64("blockHeight", block.Block.Height), attribute.Int64("idx", int64(idx))))
 	defer func() { evmtrace.EndSpanErr(span, err) }()
 
+	// QOM-SEC-50: bound the caller's index in uint64 before any cast.
+	// Indexes beyond the block's txs are not found.
+	// A block cannot
+	// hold more than MaxInt32 eth txs (EthTxIndex is int32), so return null.
+	if uint64(idx) > gomath.MaxInt32 {
+		b.Logger.Debug("block txs index out of bound", "index", uint64(idx))
+		return nil, nil
+	}
+
 	blockRes, err := b.RPCClient.BlockResults(ctx, &block.Block.Height)
 	if err != nil {
 		return nil, nil
@@ -409,9 +424,9 @@ func (b *Backend) GetTransactionByBlockAndIndex(ctx context.Context, block *cmtr
 			return nil, nil
 		}
 	} else {
-		i := int(idx) // #nosec G115
+		i := int(idx) // #nosec G115 -- bounded to MaxInt32 above
 		ethMsgs := b.EthMsgsFromCometBlock(ctx, block, blockRes)
-		if i >= len(ethMsgs) {
+		if i < 0 || i >= len(ethMsgs) {
 			b.Logger.Debug("block txs index out of bound", "index", i)
 			return nil, nil
 		}

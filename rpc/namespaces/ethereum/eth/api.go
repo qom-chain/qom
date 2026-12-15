@@ -486,6 +486,9 @@ func (e *PublicAPI) FillTransaction(args evmtypes.TransactionArgs) (_ *rpctypes.
 	}
 
 	// Assemble the transaction and obtain rlp
+	if err := args.CheckToTransaction(ethtypes.LegacyTxType); err != nil {
+		return nil, err
+	}
 	tx := args.ToTransaction(ethtypes.LegacyTxType)
 
 	var data []byte

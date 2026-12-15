@@ -2,6 +2,8 @@ package gov
 
 import (
 	"fmt"
+	pqauthtypes "github.com/cosmos/evm/x/pqauth/types"
+	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/core/vm"
@@ -32,6 +34,18 @@ func (p *Precompile) SubmitProposal(
 	method *abi.Method,
 	args []interface{},
 ) ([]byte, error) {
+	// QOM hardening v3: check the caller and the JSON nesting before the
+	// interface-JSON decoder runs.
+	if pqauthtypes.HardeningV3Active(ctx.BlockHeight()) && len(args) == 3 {
+		if proposer, ok := args[0].(common.Address); ok && proposer != contract.Caller() {
+			return nil, fmt.Errorf(cmn.ErrRequesterIsNotMsgSender, contract.Caller().String(), proposer.String())
+		}
+		if blob, ok := args[1].([]byte); ok {
+			if err := checkJSONDepth(blob, MaxProposalJSONDepth); err != nil {
+				return nil, fmt.Errorf(ErrInvalidProposalJSON, err.Error())
+			}
+		}
+	}
 	msg, proposerHexAddr, err := NewMsgSubmitProposal(args, p.codec, p.addrCdc)
 	if err != nil {
 		return nil, err

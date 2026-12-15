@@ -430,6 +430,11 @@ func (a *API) GetHeaderRlp(number uint64) (_ hexutil.Bytes, err error) {
 	if !a.profilingEnabled {
 		return nil, rpctypes.ErrProfilingDisabled
 	}
+	// QOM-SEC-50 sweep: reject numbers above MaxInt64 instead of
+	// converting them to a negative BlockNumber.
+	if number > math.MaxInt64 {
+		return nil, fmt.Errorf("block number %d out of range", number)
+	}
 	header, err := a.backend.HeaderByNumber(ctx, rpctypes.BlockNumber(number)) //#nosec G115 -- int overflow is not a concern here -- block number is not likely to exceed int64 max value
 	if err != nil {
 		return nil, err
@@ -445,6 +450,11 @@ func (a *API) GetBlockRlp(number uint64) (_ hexutil.Bytes, err error) {
 	if !a.profilingEnabled {
 		return nil, rpctypes.ErrProfilingDisabled
 	}
+	// QOM-SEC-50 sweep: reject numbers above MaxInt64 instead of
+	// converting them to a negative BlockNumber.
+	if number > math.MaxInt64 {
+		return nil, fmt.Errorf("block number %d out of range", number)
+	}
 	block, err := a.backend.EthBlockByNumber(ctx, rpctypes.BlockNumber(number)) //#nosec G115 -- int overflow is not a concern here -- block number is not likely to exceed int64 max value
 	if err != nil {
 		return nil, err
@@ -459,6 +469,11 @@ func (a *API) PrintBlock(number uint64) (_ string, err error) {
 	defer func() { evmtrace.EndSpanErr(span, err) }()
 	if !a.profilingEnabled {
 		return "", rpctypes.ErrProfilingDisabled
+	}
+	// QOM-SEC-50 sweep: reject numbers above MaxInt64 instead of
+	// converting them to a negative BlockNumber.
+	if number > math.MaxInt64 {
+		return "", fmt.Errorf("block number %d out of range", number)
 	}
 	block, err := a.backend.EthBlockByNumber(ctx, rpctypes.BlockNumber(number)) //#nosec G115 -- int overflow is not a concern here -- block number is not likely to exceed int64 max value
 	if err != nil {

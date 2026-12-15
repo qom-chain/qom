@@ -61,6 +61,11 @@ func (k *Keeper) GetPrecompileInstance(
 // GetPrecompilesCallHook returns a closure that can be used to instantiate the EVM with a specific
 // precompile instance.
 func (k *Keeper) GetPrecompilesCallHook(ctx sdktypes.Context) types.CallHook {
+	if pc := k.newPrecompileHookCache(ctx); pc != nil {
+		return func(evm *vm.EVM, _ common.Address, recipient common.Address) error {
+			return k.cachedPrecompilesCallHook(ctx, pc, evm, recipient)
+		}
+	}
 	return func(evm *vm.EVM, _ common.Address, recipient common.Address) (err error) {
 		ctx, span := ctx.StartSpan(tracer, "PrecompileCallHook", trace.WithAttributes(
 			attribute.String("recipient", recipient.Hex()),
@@ -87,6 +92,15 @@ func (k *Keeper) GetPrecompilesCallHook(ctx sdktypes.Context) types.CallHook {
 // It checks active precompiles first, then only dynamic precompiles (not static ones
 // which may have been moved/disabled by state overrides).
 func (k *Keeper) GetPrecompileRecipientCallHook(ctx sdktypes.Context) types.CallHook {
+	if pc := k.newPrecompileHookCache(ctx); pc != nil {
+		return func(evm *vm.EVM, _ common.Address, recipient common.Address) error {
+			if _, ok := evm.Precompile(recipient); ok {
+				evm.StateDB.AddAddressToAccessList(recipient)
+				return nil
+			}
+			return k.cachedDynamicPrecompile(ctx, pc, evm, recipient)
+		}
+	}
 	return func(evm *vm.EVM, _ common.Address, recipient common.Address) (err error) {
 		ctx, span := ctx.StartSpan(tracer, "PrecompileRecipientCallHook", trace.WithAttributes(
 			attribute.String("recipient", recipient.Hex()),

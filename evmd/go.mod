@@ -382,7 +382,7 @@ replace (
 	// a mixed validator set halts at round >= 1.
 	// use Cosmos geth fork
 	// branch: release/1.17
-	github.com/ethereum/go-ethereum => github.com/cosmos/go-ethereum v1.17.2-cosmos-0
+	github.com/ethereum/go-ethereum => ../third_party/go-ethereum-v1.17.2-cosmos-0-qomx
 	// Security Advisory https://github.com/advisories/GHSA-h395-qcrw-5vmq
 	github.com/gin-gonic/gin => github.com/gin-gonic/gin v1.9.1
 	// replace broken goleveldb
@@ -396,3 +396,8 @@ godebug default=go1.25
 replace github.com/cometbft/cometbft => ../third_party/cometbft-v0.39.4-voteext
 
 replace github.com/cosmos/cosmos-sdk => ../third_party/cosmos-sdk-v0.54.5-qomx
+
+// QOM: linear length pre-check before big-integer parse (QOM-SEC-01b0).
+replace cosmossdk.io/math => ../third_party/math-v1.5.3-qomx
+
+replace github.com/cosmos/ibc-go/v11 => ../third_party/ibc-go-v11.0.0-qomx
