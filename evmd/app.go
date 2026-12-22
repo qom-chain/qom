@@ -572,10 +572,18 @@ func NewExampleApp(
 	if err := pqauthtypes.CheckHardeningV3ActivationForChain(app.ChainID()); err != nil {
 		panic(err)
 	}
+	if err := pqauthtypes.CheckHardeningV4ActivationForChain(app.ChainID()); err != nil {
+		panic(err)
+	}
 	if h := pqauthtypes.HardeningV3ActivationHeight(); h == pqauthtypes.HardeningV2Disabled {
 		logger.Info("hardening v3 / GHSA-qcm4 (H3) is disabled in this build")
 	} else {
 		logger.Info("hardening v3 / GHSA-qcm4 activation height (H3)", "height", h, "qcm4_height", pqauthtypes.Qcm4FixActivationHeight(), "devnet_override", pqauthtypes.HardeningV3OverrideSet())
+	}
+	if h := pqauthtypes.HardeningV4ActivationHeight(); h == pqauthtypes.HardeningV2Disabled {
+		logger.Info("hardening v4 (H4) is disabled in this build")
+	} else {
+		logger.Info("hardening v4 activation height (H4)", "height", h, "devnet_override", pqauthtypes.HardeningV4OverrideSet())
 	}
 	if h := pqauthtypes.UpstreamFixesActivationHeight(); h == pqauthtypes.HardeningV2Disabled {
 		logger.Info("upstream fixes are disabled in this build")

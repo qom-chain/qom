@@ -229,6 +229,11 @@ func (cs ClientState) verifyMembership(
 	if err := cdc.Unmarshal(proof, &merkleProof); err != nil {
 		return errorsmod.Wrap(commitmenttypes.ErrInvalidProof, "failed to unmarshal proof into ICS 23 commitment merkle proof")
 	}
+	if commitmenttypes.QOMHardeningV4Active != nil && commitmenttypes.QOMHardeningV4Active(ctx.BlockHeight()) {
+		if err := commitmenttypes.RejectCompressedOrBatch(merkleProof.Proofs); err != nil {
+			return err
+		}
+	}
 
 	merklePath, ok := path.(commitmenttypesv2.MerklePath)
 	if !ok {
@@ -240,7 +245,7 @@ func (cs ClientState) verifyMembership(
 		return errorsmod.Wrap(clienttypes.ErrConsensusStateNotFound, "please ensure the proof was constructed against a height that exists on the client")
 	}
 
-	return merkleProof.VerifyMembership(cs.ProofSpecs, consensusState.GetRoot(), merklePath, value)
+	return merkleProof.VerifyMembershipAtHeight(ctx.BlockHeight(), cs.ProofSpecs, consensusState.GetRoot(), merklePath, value)
 }
 
 // verifyNonMembership is a generic proof verification method which verifies the absence of a given CommitmentPath at a specified height.
@@ -271,6 +276,11 @@ func (cs ClientState) verifyNonMembership(
 	if err := cdc.Unmarshal(proof, &merkleProof); err != nil {
 		return errorsmod.Wrap(commitmenttypes.ErrInvalidProof, "failed to unmarshal proof into ICS 23 commitment merkle proof")
 	}
+	if commitmenttypes.QOMHardeningV4Active != nil && commitmenttypes.QOMHardeningV4Active(ctx.BlockHeight()) {
+		if err := commitmenttypes.RejectCompressedOrBatch(merkleProof.Proofs); err != nil {
+			return err
+		}
+	}
 
 	merklePath, ok := path.(commitmenttypesv2.MerklePath)
 	if !ok {
@@ -282,7 +292,7 @@ func (cs ClientState) verifyNonMembership(
 		return errorsmod.Wrap(clienttypes.ErrConsensusStateNotFound, "please ensure the proof was constructed against a height that exists on the client")
 	}
 
-	return merkleProof.VerifyNonMembership(cs.ProofSpecs, consensusState.GetRoot(), merklePath)
+	return merkleProof.VerifyNonMembershipAtHeight(ctx.BlockHeight(), cs.ProofSpecs, consensusState.GetRoot(), merklePath)
 }
 
 // verifyDelayPeriodPassed will ensure that at least delayTimePeriod amount of time and delayBlockPeriod number of blocks have passed

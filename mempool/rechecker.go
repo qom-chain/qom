@@ -71,6 +71,9 @@ func (r *TxRechecker) RecheckEVM(ctx sdk.Context, tx *ethtypes.Transaction) (sdk
 	if err != nil {
 		return sdk.Context{}, fmt.Errorf("converting evm tx %s to cosmos tx: %w", tx.Hash(), err)
 	}
+	if bz := txBytesForRecheck(r.txConverter, cosmosTx); len(bz) > 0 {
+		ctx = ctx.WithTxBytes(bz)
+	}
 	return r.recheckAnte(ctx, cosmosTx)
 }
 
@@ -80,19 +83,37 @@ func (r *TxRechecker) RecheckEVM(ctx sdk.Context, tx *ethtypes.Transaction) (sdk
 //
 // NOTE: This function is not thread safe with itself or any other Rechecker functions.
 func (r *TxRechecker) RecheckCosmos(ctx sdk.Context, tx sdk.Tx) (sdk.Context, error) {
+	// Node-local admission guards run before ValidateBasic so an oversized
+	// Misbehaviour or signer list is rejected without the expensive checks.
+	if err := admissionGuards(tx); err != nil {
+		return sdk.Context{}, err
+	}
 	// QOM hardening v3 (QOM-SEC-c704, node-local): baseapp runs message
 	// ValidateBasic before ante in every mode, including PrepareProposal, but
 	// this admission/recheck path ran ante only. A tx that fails ValidateBasic
 	// can never be proposed, so it must not be admitted or kept resident.
-	if err := validateBasicTxMsgs(tx); err != nil {
+	if err := validateBasicTxMsgs(ctx.BlockHeight(), tx); err != nil {
 		return sdk.Context{}, err
+	}
+	// ConsumeTxSizeGasDecorator charges len(ctx.TxBytes()). The shared
+	// rechecker context never carried the per-tx bytes, so size gas was 0
+	// and ~1 MiB transactions could pass admission. Copy the context and
+	// set TxBytes for this tx only.
+	//
+	// IsReCheckTx is intentionally left unset. RecheckCosmos is shared by
+	// Insert (new transactions) and post-block recheck. Setting recheck mode
+	// would skip ValidateBasicDecorator, SigVerificationDecorator, and
+	// MLDSASigDecorator, which would admit unsigned or window-invalid txs.
+	// Nonce, fee, and balance checks do not depend on IsReCheckTx.
+	if bz := txBytesForRecheck(r.txConverter, tx); len(bz) > 0 {
+		ctx = ctx.WithTxBytes(bz)
 	}
 	return r.recheckAnte(ctx, tx)
 }
 
 // validateBasicTxMsgs mirrors baseapp.validateBasicTxMsgs, with panics
 // converted to errors.
-func validateBasicTxMsgs(tx sdk.Tx) (err error) {
+func validateBasicTxMsgs(height int64, tx sdk.Tx) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			err = fmt.Errorf("panic in message ValidateBasic: %v", rec)
@@ -106,6 +127,12 @@ func validateBasicTxMsgs(tx sdk.Tx) (err error) {
 		return errorsmod.Wrap(sdkerrors.ErrInvalidRequest, "must contain at least one message")
 	}
 	for _, msg := range msgs {
+		if h, ok := msg.(sdk.HasValidateBasicAtHeight); ok {
+			if err := h.ValidateBasicAtHeight(height); err != nil {
+				return err
+			}
+			continue
+		}
 		m, ok := msg.(sdk.HasValidateBasic)
 		if !ok {
 			continue

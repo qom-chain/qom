@@ -26,6 +26,8 @@ func (stubPQAuthKeeper) IsEVMWindowOpen(sdk.Context, sdk.AccAddress) bool { retu
 
 func (stubPQAuthKeeper) RestrictCosmosPrecompiles(sdk.Context) bool { return false }
 
+func (stubPQAuthKeeper) GetAccountRotationEpoch(sdk.Context, sdk.AccAddress) uint64 { return 0 }
+
 //nolint:thelper // RunValidateHandlerOptionsTest is not a helper function; it's an externally called benchmark entry point
 func RunValidateHandlerOptionsTest(t *testing.T, create network.CreateEvmApp, options ...network.ConfigOption) {
 	nw := network.NewUnitTestNetwork(create, options...)

@@ -32,6 +32,11 @@ const (
 
 	// KeyPrefixValidatorMLDSA prefixes consensus address → validator ML-DSA key.
 	KeyPrefixValidatorMLDSA byte = 0x04
+
+	// KeyPrefixAccountRotationEpoch prefixes account → rotation epoch (H4).
+	KeyPrefixAccountRotationEpoch byte = 0x0A
+	// KeyPrefixValidatorRotationEpoch prefixes consensus address → rotation epoch (H4).
+	KeyPrefixValidatorRotationEpoch byte = 0x0B
 )
 
 // ParamsKey is the KV key for the marshalled module parameters.
@@ -52,6 +57,16 @@ func EVMWindowStoreKey(addr []byte) []byte {
 // ValidatorMLDSAStoreKey returns the store key for a validator consensus address.
 func ValidatorMLDSAStoreKey(consAddr []byte) []byte {
 	return prefixedStoreKey(KeyPrefixValidatorMLDSA, consAddr)
+}
+
+// AccountRotationEpochStoreKey returns the store key for an account rotation epoch.
+func AccountRotationEpochStoreKey(addr []byte) []byte {
+	return prefixedStoreKey(KeyPrefixAccountRotationEpoch, addr)
+}
+
+// ValidatorRotationEpochStoreKey returns the store key for a validator rotation epoch.
+func ValidatorRotationEpochStoreKey(consAddr []byte) []byte {
+	return prefixedStoreKey(KeyPrefixValidatorRotationEpoch, consAddr)
 }
 
 func prefixedStoreKey(prefix byte, addr []byte) []byte {

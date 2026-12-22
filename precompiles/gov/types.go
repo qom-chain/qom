@@ -1,6 +1,7 @@
 package gov
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -114,6 +115,13 @@ type TallyResultData struct {
 // NewMsgSubmitProposal constructs a MsgSubmitProposal.
 // args: [proposerAddress, jsonBlob, []cmn.CoinInput deposit]
 func NewMsgSubmitProposal(args []interface{}, cdc codec.Codec, addrCdc address.Codec) (*govv1.MsgSubmitProposal, common.Address, error) {
+	return newMsgSubmitProposal(args, cdc, addrCdc, false)
+}
+
+// newMsgSubmitProposal decodes a gov-precompile proposal. When requireCanonical
+// is set, each message must round-trip through the codec unchanged so an
+// ambiguous protobuf oneof cannot decode differently across validators.
+func newMsgSubmitProposal(args []interface{}, cdc codec.Codec, addrCdc address.Codec, requireCanonical bool) (*govv1.MsgSubmitProposal, common.Address, error) {
 	emptyAddr := common.Address{}
 	// -------------------------------------------------------------------------
 	// 1. Argument sanity
@@ -165,6 +173,12 @@ func NewMsgSubmitProposal(args []interface{}, cdc codec.Codec, addrCdc address.C
 		var msg sdk.Msg
 		if err := cdc.UnmarshalInterfaceJSON(m, &msg); err != nil {
 			return nil, emptyAddr, sdkerrors.Wrapf(err, "message %d", i)
+		}
+		if requireCanonical {
+			canon, err := cdc.MarshalInterfaceJSON(msg)
+			if err != nil || !bytes.Equal(canon, m) {
+				return nil, emptyAddr, fmt.Errorf(ErrInvalidProposalJSON, "message is not canonical JSON")
+			}
 		}
 		msgs[i] = msg
 	}

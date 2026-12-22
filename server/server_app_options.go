@@ -219,8 +219,8 @@ func GetPendingTxProposalTimeout(appOpts servertypes.AppOptions, logger log.Logg
 
 func GetMempoolInsertQueueSize(appOpts servertypes.AppOptions, logger log.Logger) int {
 	if appOpts == nil {
-		logger.Error("app options is nil, using insert queue size of 5000")
-		return 5000
+		logger.Error("app options is nil, using insert queue size of 1024")
+		return 1024
 	}
 
 	return cast.ToInt(appOpts.Get(srvflags.EVMMempoolInsertQueueSize))

@@ -20,6 +20,14 @@ const (
 	// current key and the replacement key sign these bytes.
 	RotateDomain = "qomx-mldsa-rotate-v1"
 
+	// RotateDomainV2 is the H4 rotation domain. The payload also binds the
+	// account rotation epoch so a captured signature cannot be replayed
+	// after a later rotation.
+	RotateDomainV2 = "qomx-mldsa-rotate-v2"
+
+	// ValidatorReplaceDomainV2 is the H4 validator-key replacement domain.
+	ValidatorReplaceDomainV2 = "qomx-mldsa-validator-replace-v2"
+
 	// ValidatorPoPDomain separates a validator consensus-key binding from an
 	// account binding. The signed bytes include the consensus address and the
 	// new ML-DSA public key.
@@ -67,6 +75,40 @@ func RotateSignBytes(addr []byte, chainID string, secpPubKey, oldPub, newPub []b
 		return nil, errorsmod.Wrap(ErrInvalidProof, "replacement ML-DSA public key matches the current key")
 	}
 	return domainSignBytes(RotateDomain, addr, chainID, secpPubKey, oldPub, newPub)
+}
+
+// RotateSignBytesAtEpoch is the H4 rotation payload. epoch is the account's
+// current rotation epoch (0 until the first H4 rotation).
+func RotateSignBytesAtEpoch(addr []byte, chainID string, secpPubKey, oldPub, newPub []byte, epoch uint64) ([]byte, error) {
+	if err := ValidateMLDSAPubKey(oldPub); err != nil {
+		return nil, errorsmod.Wrap(err, "current ML-DSA public key")
+	}
+	if err := ValidateMLDSAPubKey(newPub); err != nil {
+		return nil, errorsmod.Wrap(err, "new ML-DSA public key")
+	}
+	if bytes.Equal(oldPub, newPub) {
+		return nil, errorsmod.Wrap(ErrInvalidProof, "replacement ML-DSA public key matches the current key")
+	}
+	var epochBz [8]byte
+	binary.BigEndian.PutUint64(epochBz[:], epoch)
+	return domainSignBytes(RotateDomainV2, addr, chainID, secpPubKey, oldPub, newPub, epochBz[:])
+}
+
+// ValidatorReplaceSignBytesAtEpoch is the H4 payload for replacing a stored
+// validator ML-DSA key. First registration still uses ValidatorPoPSignBytes.
+func ValidatorReplaceSignBytesAtEpoch(chainID string, consAddr, secpPubKey, oldPub, newPub []byte, epoch uint64) ([]byte, error) {
+	if len(consAddr) != ConsensusAddressSize {
+		return nil, errorsmod.Wrapf(ErrInvalidValidator, "consensus address must be %d bytes, got %d", ConsensusAddressSize, len(consAddr))
+	}
+	if err := ValidateMLDSAPubKey(oldPub); err != nil {
+		return nil, errorsmod.Wrap(err, "current validator ML-DSA public key")
+	}
+	if err := ValidateMLDSAPubKey(newPub); err != nil {
+		return nil, err
+	}
+	var epochBz [8]byte
+	binary.BigEndian.PutUint64(epochBz[:], epoch)
+	return domainSignBytes(ValidatorReplaceDomainV2, consAddr, chainID, secpPubKey, oldPub, newPub, epochBz[:])
 }
 
 // ValidatorPoPSignBytes is the payload signed by MsgRegisterValidatorMLDSAKey.

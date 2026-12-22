@@ -149,6 +149,9 @@ func (p registeredPQ) GetMLDSAPubKey(_ sdk.Context, a sdk.AccAddress) ([]byte, b
 }
 func (registeredPQ) IsEVMWindowOpen(sdk.Context, sdk.AccAddress) bool { return false }
 func (registeredPQ) RestrictCosmosPrecompiles(sdk.Context) bool       { return false }
+func (registeredPQ) GetAccountRotationEpoch(sdk.Context, sdk.AccAddress) uint64 {
+	return 0
+}
 
 var _ anteinterfaces.PQAuthKeeper = registeredPQ{}
 

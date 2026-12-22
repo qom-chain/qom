@@ -99,7 +99,29 @@ func (p MerkleProof) VerifyMembership(specs []*ics23.ProofSpec, root exported.Ro
 
 	// Since every proof in chain is a membership proof we can use verifyChainedMembershipProof from index 0
 	// to validate entire proof
-	return verifyChainedMembershipProof(root.GetHash(), specs, p.Proofs, mpath, value, 0)
+	return verifyChainedMembershipProof(root.GetHash(), specs, p.Proofs, mpath, value, 0, false)
+}
+
+// VerifyMembershipAtHeight is VerifyMembership with the QOM H4 checks when
+// height is at or above the wired activation height.
+func (p MerkleProof) VerifyMembershipAtHeight(height int64, specs []*ics23.ProofSpec, root exported.Root, path exported.Path, value []byte) error {
+	if !qomH4(height) {
+		return p.VerifyMembership(specs, root, path, value)
+	}
+	if err := RejectCompressedOrBatch(p.Proofs); err != nil {
+		return err
+	}
+	mpath, ok := path.(v2.MerklePath)
+	if !ok {
+		return errorsmod.Wrapf(ErrInvalidProof, "path %v is not of type MerklePath", path)
+	}
+	if err := validateVerificationArgs(p, mpath, specs, root); err != nil {
+		return err
+	}
+	if len(value) == 0 {
+		return errorsmod.Wrap(ErrInvalidProof, "empty value in membership proof")
+	}
+	return verifyChainedMembershipProof(root.GetHash(), specs, p.Proofs, mpath, value, 0, true)
 }
 
 // VerifyNonMembership verifies the absence of a merkle proof against the given root and path.
@@ -115,8 +137,36 @@ func (p MerkleProof) VerifyNonMembership(specs []*ics23.ProofSpec, root exported
 		return err
 	}
 
+	return p.verifyNonMembership(specs, root, mpath, false)
+}
+
+// VerifyNonMembershipAtHeight is VerifyNonMembership with the QOM H4 checks
+// when height is at or above the wired activation height.
+func (p MerkleProof) VerifyNonMembershipAtHeight(height int64, specs []*ics23.ProofSpec, root exported.Root, path exported.Path) error {
+	if !qomH4(height) {
+		return p.VerifyNonMembership(specs, root, path)
+	}
+	if err := RejectCompressedOrBatch(p.Proofs); err != nil {
+		return err
+	}
+	mpath, ok := path.(v2.MerklePath)
+	if !ok {
+		return errorsmod.Wrapf(ErrInvalidProof, "path %v is not of type MerkleProof", path)
+	}
+	if err := validateVerificationArgs(p, mpath, specs, root); err != nil {
+		return err
+	}
+	return p.verifyNonMembership(specs, root, mpath, true)
+}
+
+func (p MerkleProof) verifyNonMembership(specs []*ics23.ProofSpec, root exported.Root, mpath v2.MerklePath, hardened bool) error {
 	// VerifyNonMembership will verify the absence of key in lowest subtree, and then chain inclusion proofs
 	// of all subroots up to final root
+	if hardened {
+		if err := validateNonexistBeforeCalculate(p.Proofs[0], specs[0]); err != nil {
+			return err
+		}
+	}
 	subroot, err := p.Proofs[0].Calculate()
 	if err != nil {
 		return errorsmod.Wrapf(ErrInvalidProof, "could not calculate root for proof index 0, merkle tree is likely empty. %v", err)
@@ -137,7 +187,7 @@ func (p MerkleProof) VerifyNonMembership(specs []*ics23.ProofSpec, root exported
 	}
 
 	// Verify chained membership proof starting from index 1 with value = subroot
-	return verifyChainedMembershipProof(root.GetHash(), specs, p.Proofs, mpath, subroot, 1)
+	return verifyChainedMembershipProof(root.GetHash(), specs, p.Proofs, mpath, subroot, 1, hardened)
 }
 
 // verifyChainedMembershipProof takes a list of proofs and specs and verifies each proof sequentially ensuring that the value is committed to
@@ -145,7 +195,7 @@ func (p MerkleProof) VerifyNonMembership(specs []*ics23.ProofSpec, root exported
 // The proofs and specs are passed in from lowest subtree to the highest subtree, but the keys are passed in from highest subtree to lowest.
 // The index specifies what index to start chaining the membership proofs, this is useful since the lowest proof may not be a membership proof, thus we
 // will want to start the membership proof chaining from index 1 with value being the lowest subroot
-func verifyChainedMembershipProof(root []byte, specs []*ics23.ProofSpec, proofs []*ics23.CommitmentProof, keys v2.MerklePath, value []byte, index int) error {
+func verifyChainedMembershipProof(root []byte, specs []*ics23.ProofSpec, proofs []*ics23.CommitmentProof, keys v2.MerklePath, value []byte, index int, hardened bool) error {
 	var (
 		subroot []byte
 		err     error
@@ -155,6 +205,11 @@ func verifyChainedMembershipProof(root []byte, specs []*ics23.ProofSpec, proofs 
 	// In this case, there may be no intermediate proofs to verify and we just check that lowest proof root equals final root
 	subroot = value
 	for i := index; i < len(proofs); i++ {
+		if hardened {
+			if err := validateExistBeforeCalculate(proofs[i], specs[i]); err != nil {
+				return err
+			}
+		}
 		subroot, err = proofs[i].Calculate()
 		if err != nil {
 			return errorsmod.Wrapf(ErrInvalidProof, "could not calculate proof root at index %d, merkle tree may be empty. %v", i, err)

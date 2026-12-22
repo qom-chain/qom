@@ -1,9 +1,13 @@
 package keeper
 
 import (
+	"errors"
+	gomath "math"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core"
+	"github.com/ethereum/go-ethereum/core/vm"
 
 	"github.com/cosmos/evm/contracts"
 	"github.com/cosmos/evm/ibc"
@@ -11,6 +15,7 @@ import (
 	"github.com/cosmos/evm/utils"
 	erc20types "github.com/cosmos/evm/x/erc20/types"
 	"github.com/cosmos/evm/x/ibc/callbacks/types"
+	pqauthtypes "github.com/cosmos/evm/x/pqauth/types"
 	evmante "github.com/cosmos/evm/x/vm/ante"
 	"github.com/cosmos/evm/x/vm/statedb"
 	evmtypes "github.com/cosmos/evm/x/vm/types"
@@ -193,8 +198,10 @@ func (k ContractKeeper) IBCReceivePacketCallback(
 	// Call the EVM with the remaining gas as the maximum gas limit.
 	// Up to now, the remaining gas is equal to the callback gas limit set by the user.
 	// NOTE: use the cached ctx for the EVM calls.
+	gasBefore := cachedCtx.GasMeter().GasConsumed()
 	res, err := k.evmKeeper.CallEVM(cachedCtx, stateDB, erc20.ABI, receiverHex, tokenPair.GetERC20Contract(), true, false, remainingGas, "approve", contractAddr, amountInt.BigInt())
 	if err != nil {
+		consumeFailedCallGas(ctx, cachedCtx, gasBefore, res, err, "callback allowance")
 		return errorsmod.Wrapf(types.ErrAllowanceFailed, "failed to set allowance: %v", err)
 	}
 
@@ -216,8 +223,10 @@ func (k ContractKeeper) IBCReceivePacketCallback(
 	}
 
 	// NOTE: use the cached ctx for the EVM calls.
+	gasBefore = cachedCtx.GasMeter().GasConsumed()
 	res, err = k.evmKeeper.CallEVMWithData(cachedCtx, stateDB, receiverHex, &contractAddr, cbData.Calldata, true, false, remainingGas)
 	if err != nil {
+		consumeFailedCallGas(ctx, cachedCtx, gasBefore, res, err, "callback function")
 		return errorsmod.Wrapf(types.ErrEVMCallFailed, "EVM returned error: %s", err.Error())
 	}
 
@@ -329,9 +338,11 @@ func (k ContractKeeper) IBCOnAcknowledgementPacketCallback(
 
 	// Call the onPacketAcknowledgement function in the contract
 	// NOTE: use the cached ctx for the EVM calls.
+	gasBefore := cachedCtx.GasMeter().GasConsumed()
 	res, err := k.evmKeeper.CallEVM(cachedCtx, stateDB, callbacksabi.ABI, sender, contractAddr, true, false, math.NewIntFromUint64(cachedCtx.GasMeter().GasRemaining()).BigInt(), "onPacketAcknowledgement",
 		packet.GetSourceChannel(), packet.GetSourcePort(), packet.GetSequence(), packet.GetData(), acknowledgement)
 	if err != nil {
+		consumeFailedCallGas(ctx, cachedCtx, gasBefore, res, err, "callback onPacketAcknowledgement")
 		return errorsmod.Wrapf(types.ErrCallbackFailed, "EVM returned error: %s", err.Error())
 	}
 
@@ -429,9 +440,11 @@ func (k ContractKeeper) IBCOnTimeoutPacketCallback(
 	cachedCtx = types.WithSourceCallbackExecution(cachedCtx)
 	stateDB := statedb.New(cachedCtx, k.evmKeeper, statedb.NewEmptyTxConfig())
 
+	gasBefore := cachedCtx.GasMeter().GasConsumed()
 	res, err := k.evmKeeper.CallEVM(cachedCtx, stateDB, callbacksabi.ABI, sender, contractAddr, true, false, math.NewIntFromUint64(cachedCtx.GasMeter().GasRemaining()).BigInt(), "onPacketTimeout",
 		packet.GetSourceChannel(), packet.GetSourcePort(), packet.GetSequence(), packet.GetData())
 	if err != nil {
+		consumeFailedCallGas(ctx, cachedCtx, gasBefore, res, err, "callback onTimeoutPacket")
 		return errorsmod.Wrapf(types.ErrCallbackFailed, "EVM returned error: %s", err.Error())
 	}
 
@@ -443,4 +456,29 @@ func (k ContractKeeper) IBCOnTimeoutPacketCallback(
 
 	writeFn()
 	return nil
+}
+
+// consumeFailedCallGas charges the gas used by a failed EVM callback to the
+// callback context. IBC-Go treats a callback as retryable only when that meter
+// is past its limit, so gas burned by a reverted or out-of-gas call must not
+// be dropped. The charge applies from H4; below that height the previous
+// behavior is kept so historical blocks replay unchanged.
+//
+// gasBefore is the gas consumed on cachedCtx before the failed call.
+func consumeFailedCallGas(ctx, cachedCtx sdk.Context, gasBefore uint64, res *evmtypes.MsgEthereumTxResponse, err error, descriptor string) {
+	if !pqauthtypes.HardeningV4Active(ctx.BlockHeight()) {
+		return
+	}
+	switch {
+	case res != nil && res.VmError != vm.ErrOutOfGas.Error():
+		ctx.GasMeter().ConsumeGas(res.GasUsed, descriptor)
+	case res != nil, errors.Is(err, core.ErrIntrinsicGas), errors.Is(err, core.ErrFloorDataGas):
+		if remaining := ctx.GasMeter().GasRemaining(); remaining < gomath.MaxUint64 {
+			ctx.GasMeter().ConsumeGas(remaining+1, descriptor)
+		}
+	default:
+		if consumed := cachedCtx.GasMeter().GasConsumed(); consumed > gasBefore {
+			ctx.GasMeter().ConsumeGas(consumed-gasBefore, descriptor)
+		}
+	}
 }

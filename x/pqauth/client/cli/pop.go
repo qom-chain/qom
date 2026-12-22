@@ -114,7 +114,14 @@ func signRotateFromFiles(clientCtx client.Context, oldPath, newPath string) (new
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	payload, err := types.RotateSignBytes(addr, clientCtx.ChainID, secpPub, oldPub, newPub)
+	var payload []byte
+	if height, epoch, herr := rotationEpochIfH4(clientCtx, addr); herr != nil {
+		return nil, nil, nil, herr
+	} else if types.HardeningV4Active(height) {
+		payload, err = types.RotateSignBytesAtEpoch(addr, clientCtx.ChainID, secpPub, oldPub, newPub, epoch)
+	} else {
+		payload, err = types.RotateSignBytes(addr, clientCtx.ChainID, secpPub, oldPub, newPub)
+	}
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -142,7 +149,35 @@ func signValidatorPopFromFile(clientCtx client.Context, consAddr []byte, keyFile
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	payload, err := types.ValidatorPoPSignBytes(clientCtx.ChainID, consAddr, secpPub, pubKey)
+	var payload []byte
+	height, epoch, herr := rotationEpochIfH4(clientCtx, consAddr)
+	if herr != nil {
+		return nil, nil, nil, herr
+	}
+	if oldKeyFile != "" && types.HardeningV4Active(height) {
+		oldPriv, err := hybrid.LoadMLDSAKey(oldKeyFile)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("current validator ML-DSA key: %w", err)
+		}
+		oldPub, err := publicKeyBytes(oldPriv)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		payload, err = types.ValidatorReplaceSignBytesAtEpoch(clientCtx.ChainID, consAddr, secpPub, oldPub, pubKey, epoch)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		pop, err = signMLDSA(priv, payload)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		oldSig, err = signMLDSA(oldPriv, payload)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("current validator key: %w", err)
+		}
+		return pubKey, pop, oldSig, nil
+	}
+	payload, err = types.ValidatorPoPSignBytes(clientCtx.ChainID, consAddr, secpPub, pubKey)
 	if err != nil {
 		return nil, nil, nil, err
 	}

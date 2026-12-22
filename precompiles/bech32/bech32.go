@@ -10,6 +10,7 @@ import (
 
 	_ "embed"
 
+	cmn "github.com/cosmos/evm/precompiles/common"
 	pqauthtypes "github.com/cosmos/evm/x/pqauth/types"
 	evmtypes "github.com/cosmos/evm/x/vm/types"
 )
@@ -106,6 +107,11 @@ func (p Precompile) Run(evm *vm.EVM, contract *vm.Contract, _ bool) (bz []byte, 
 	}
 
 	argsBz := contract.Input[4:]
+	if evm != nil && evm.Context.BlockNumber != nil && pqauthtypes.HardeningV4Active(evm.Context.BlockNumber.Int64()) {
+		if err := cmn.CheckABIInputSize(method.Inputs, argsBz); err != nil {
+			return nil, err
+		}
+	}
 	args, err := method.Inputs.Unpack(argsBz)
 	if err != nil {
 		return nil, err

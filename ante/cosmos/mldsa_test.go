@@ -50,6 +50,8 @@ func (k pqKeeper) IsEVMWindowOpen(sdk.Context, sdk.AccAddress) bool { return fal
 
 func (k pqKeeper) RestrictCosmosPrecompiles(sdk.Context) bool { return false }
 
+func (k pqKeeper) GetAccountRotationEpoch(sdk.Context, sdk.AccAddress) uint64 { return 0 }
+
 type accountKeeper struct {
 	accs map[string]sdk.AccountI
 }

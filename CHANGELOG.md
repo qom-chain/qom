@@ -6,6 +6,19 @@ steps for every release are in
 The upstream Cosmos EVM changelog is kept in
 [docs/upstream/CHANGELOG.md](docs/upstream/CHANGELOG.md).
 
+## qom-v1.2.1 (draft)
+
+- Node-local mempool hardening: rechecker sets `TxBytes`, admission caps
+  oversized IBC misbehaviour and signer counts, insert queues are byte-capped,
+  and PrepareProposal checks capacity before verifying a transaction.
+- Consensus fixes gated at H4 (placeholder height 0 until validators set the
+  coordinated block): IBC misbehaviour commit checks, nil-pubkey signature
+  counting, compressed merkle proofs, ML-DSA rotation epoch binding,
+  precompile ABI alias rejection, canonical gov-precompile proposal JSON,
+  and IBC callback gas charged on failed EVM calls.
+- H4 is unset in this draft. `evmd` refuses to start on `qom_33303-1` until
+  `MainnetHardeningV4ActivationHeight` is set.
+
 ## qom-v1.0.3
 
 - Dependency updates: Cosmos SDK v0.54.5, CometBFT v0.39.4, grpc v1.85.0,

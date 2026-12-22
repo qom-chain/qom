@@ -9,4 +9,5 @@ type PQAuthKeeper interface {
 	GetMLDSAPubKey(ctx sdk.Context, addr sdk.AccAddress) ([]byte, bool)
 	IsEVMWindowOpen(ctx sdk.Context, addr sdk.AccAddress) bool
 	RestrictCosmosPrecompiles(ctx sdk.Context) bool
+	GetAccountRotationEpoch(ctx sdk.Context, addr sdk.AccAddress) uint64
 }

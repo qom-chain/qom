@@ -46,7 +46,7 @@ func (p *Precompile) SubmitProposal(
 			}
 		}
 	}
-	msg, proposerHexAddr, err := NewMsgSubmitProposal(args, p.codec, p.addrCdc)
+	msg, proposerHexAddr, err := newMsgSubmitProposal(args, p.codec, p.addrCdc, pqauthtypes.HardeningV4Active(ctx.BlockHeight()))
 	if err != nil {
 		return nil, err
 	}

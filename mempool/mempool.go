@@ -235,16 +235,23 @@ func NewMempool(
 	}
 
 	// Setup queues
-	mempool.evmInsertQueue = queue.New(
+	mempool.evmInsertQueue = queue.NewBounded(
 		"evm",
 		logger,
 		func(txs []*ethtypes.Transaction) []error {
 			return txPool.Add(txs, AllowUnsafeSyncInsert)
 		},
 		config.InsertQueueSize,
+		DefaultInsertQueueMaxBytes,
+		func(tx *ethtypes.Transaction) int {
+			if tx == nil {
+				return 0
+			}
+			return int(tx.Size())
+		},
 	)
 
-	mempool.cosmosInsertQueue = queue.New(
+	mempool.cosmosInsertQueue = queue.NewBounded(
 		"cosmos",
 		logger,
 		func(txs []*sdk.Tx) []error {
@@ -258,6 +265,8 @@ func NewMempool(
 			return errs
 		},
 		config.InsertQueueSize,
+		DefaultInsertQueueMaxBytes,
+		cosmosTxQueueBytes,
 	)
 
 	// Start the cosmos pool recheck loop

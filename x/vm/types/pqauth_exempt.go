@@ -281,6 +281,12 @@ func DecodeExemptPQAuthPrecompileCall(tx *ethtypes.Transaction) (*PQAuthExemptCa
 //
 // The precompile repeats the same checks during execution.
 func VerifyExemptPQAuthCall(call *PQAuthExemptCall, sender []byte, cosmosChainID string, txNonce, evmChainID uint64, registeredPub, secpPub []byte) error {
+	return VerifyExemptPQAuthCallAt(call, sender, cosmosChainID, txNonce, evmChainID, registeredPub, secpPub, 0, 0)
+}
+
+// VerifyExemptPQAuthCallAt is VerifyExemptPQAuthCall with the block height and
+// account rotation epoch. From H4 a rotate call must use the epoch-bound payload.
+func VerifyExemptPQAuthCallAt(call *PQAuthExemptCall, sender []byte, cosmosChainID string, txNonce, evmChainID uint64, registeredPub, secpPub []byte, height int64, rotationEpoch uint64) error {
 	if call == nil {
 		return errors.New("pqauth exemption: no exempt call")
 	}
@@ -313,7 +319,13 @@ func VerifyExemptPQAuthCall(call *PQAuthExemptCall, sender []byte, cosmosChainID
 		if len(secpPub) == 0 {
 			return errors.New("pqauth exemption: sender has no ethsecp256k1 public key")
 		}
-		payload, err := pqauthtypes.RotateSignBytes(sender, cosmosChainID, secpPub, registeredPub, call.NewPubKey)
+		var payload []byte
+		var err error
+		if pqauthtypes.HardeningV4Active(height) {
+			payload, err = pqauthtypes.RotateSignBytesAtEpoch(sender, cosmosChainID, secpPub, registeredPub, call.NewPubKey, rotationEpoch)
+		} else {
+			payload, err = pqauthtypes.RotateSignBytes(sender, cosmosChainID, secpPub, registeredPub, call.NewPubKey)
+		}
 		if err != nil {
 			return err
 		}

@@ -78,6 +78,12 @@ type Queue[Tx any] struct {
 	// rejecting new additions
 	maxSize int
 
+	// maxBytes is the max total encoded size of queued txs. 0 means no byte
+	// cap (count cap still applies).
+	maxBytes int
+	curBytes int
+	txBytes  func(*Tx) int
+
 	// metricAttrs identifies this queue in emitted metrics.
 	metricAttrs metric.MeasurementOption
 
@@ -89,10 +95,18 @@ var ErrQueueFull = errors.New("queue full")
 // New creates a new queue. name distinguishes this queue's metrics from other
 // queue instances (e.g. "evm" vs "cosmos").
 func New[Tx any](name string, logger log.Logger, insert func(txs []*Tx) []error, maxSize int) *Queue[Tx] {
+	return NewBounded[Tx](name, logger, insert, maxSize, 0, nil)
+}
+
+// NewBounded is New plus a total-byte cap. sizeFn returns the encoded size of
+// one queued tx. A nil sizeFn or a non-positive maxBytes disables the byte cap.
+func NewBounded[Tx any](name string, logger log.Logger, insert func(txs []*Tx) []error, maxSize, maxBytes int, sizeFn func(*Tx) int) *Queue[Tx] {
 	iq := &Queue[Tx]{
 		insert:      insert,
 		logger:      logger.With("queue", name),
 		maxSize:     maxSize,
+		maxBytes:    maxBytes,
+		txBytes:     sizeFn,
 		signal:      make(chan struct{}, 1),
 		done:        make(chan struct{}),
 		metricAttrs: metric.WithAttributeSet(attribute.NewSet(attribute.String("pool", name))),
@@ -114,7 +128,14 @@ func (iq *Queue[Tx]) Push(tx *Tx) <-chan error {
 	}
 
 	iq.lock.Lock()
-	if iq.queue.Len() >= iq.maxSize {
+	itemBytes := 0
+	if iq.txBytes != nil {
+		itemBytes = iq.txBytes(tx)
+		if itemBytes < 0 {
+			itemBytes = 0
+		}
+	}
+	if iq.queue.Len() >= iq.maxSize || (iq.maxBytes > 0 && iq.curBytes+itemBytes > iq.maxBytes) {
 		iq.lock.Unlock()
 		sub <- ErrQueueFull
 		close(sub)
@@ -122,6 +143,7 @@ func (iq *Queue[Tx]) Push(tx *Tx) <-chan error {
 	}
 
 	iq.queue.PushBack(insertItem[Tx]{tx: tx, sub: sub})
+	iq.curBytes += itemBytes
 	iq.lock.Unlock()
 
 	// signal that there are Tx's available
@@ -167,6 +189,7 @@ func (iq *Queue[Tx]) loop() {
 			toInsert = append(toInsert, item.tx)
 			subscriptions = append(subscriptions, item.sub)
 		}
+		iq.curBytes = 0
 		iq.lock.Unlock()
 
 		errs := iq.insertTxs(toInsert)

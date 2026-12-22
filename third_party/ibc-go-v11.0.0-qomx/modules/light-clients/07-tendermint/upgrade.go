@@ -63,6 +63,14 @@ func (cs ClientState) VerifyUpgradeAndUpdateState(
 	if err := cdc.Unmarshal(upgradeConsStateProof, &merkleProofConsState); err != nil {
 		return errorsmod.Wrapf(commitmenttypes.ErrInvalidProof, "could not unmarshal consensus state merkle proof: %v", err)
 	}
+	if commitmenttypes.QOMHardeningV4Active != nil && commitmenttypes.QOMHardeningV4Active(ctx.BlockHeight()) {
+		if err := commitmenttypes.RejectCompressedOrBatch(merkleProofClient.Proofs); err != nil {
+			return err
+		}
+		if err := commitmenttypes.RejectCompressedOrBatch(merkleProofConsState.Proofs); err != nil {
+			return err
+		}
+	}
 
 	// last height of current counterparty chain must be client's latest height
 	lastHeight := cs.LatestHeight
@@ -82,7 +90,7 @@ func (cs ClientState) VerifyUpgradeAndUpdateState(
 	}
 	// construct clientState Merkle path
 	upgradeClientPath := constructUpgradeClientMerklePath(cs.UpgradePath, lastHeight)
-	if err := merkleProofClient.VerifyMembership(cs.ProofSpecs, consState.GetRoot(), upgradeClientPath, bz); err != nil {
+	if err := merkleProofClient.VerifyMembershipAtHeight(ctx.BlockHeight(), cs.ProofSpecs, consState.GetRoot(), upgradeClientPath, bz); err != nil {
 		return errorsmod.Wrapf(err, "client state proof failed. Path: %s", upgradeClientPath.GetKeyPath())
 	}
 
@@ -93,7 +101,7 @@ func (cs ClientState) VerifyUpgradeAndUpdateState(
 	}
 	// construct consensus state Merkle path
 	upgradeConsStatePath := constructUpgradeConsStateMerklePath(cs.UpgradePath, lastHeight)
-	if err := merkleProofConsState.VerifyMembership(cs.ProofSpecs, consState.GetRoot(), upgradeConsStatePath, bz); err != nil {
+	if err := merkleProofConsState.VerifyMembershipAtHeight(ctx.BlockHeight(), cs.ProofSpecs, consState.GetRoot(), upgradeConsStatePath, bz); err != nil {
 		return errorsmod.Wrapf(err, "consensus state proof failed. Path: %s", upgradeConsStatePath.GetKeyPath())
 	}
 

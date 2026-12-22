@@ -46,6 +46,11 @@ sign it with "tx pqauth sign" using the current key file.`,
 			if oldFile == "" || newFile == "" {
 				return fmt.Errorf("--%s and --%s are required", flagOldKeyFile, flagNewKeyFile)
 			}
+			epoch, err := cmd.Flags().GetUint64("rotation-epoch")
+			if err != nil {
+				return err
+			}
+			cliRotationEpoch = epoch
 			newPub, oldSig, newSig, err := signRotateFromFiles(clientCtx, oldFile, newFile)
 			if err != nil {
 				return err
@@ -62,6 +67,7 @@ sign it with "tx pqauth sign" using the current key file.`,
 	flags.AddTxFlagsToCmd(cmd)
 	cmd.Flags().String(flagOldKeyFile, "", "current ML-DSA-87 key file")
 	cmd.Flags().String(flagNewKeyFile, "", "replacement ML-DSA-87 key file")
+	cmd.Flags().Uint64("rotation-epoch", 0, "H4 rotation epoch (0 until the first H4 rotation)")
 	return cmd
 }
 
@@ -107,6 +113,11 @@ Vote extensions are checked against this on-chain key.`,
 			if err != nil {
 				return err
 			}
+			epoch, err := cmd.Flags().GetUint64("rotation-epoch")
+			if err != nil {
+				return err
+			}
+			cliRotationEpoch = epoch
 			pubKey, pop, oldSig, err := signValidatorPopFromFile(clientCtx, consAddr, keyFile, oldFile)
 			if err != nil {
 				return err
@@ -124,5 +135,6 @@ Vote extensions are checked against this on-chain key.`,
 	flags.AddTxFlagsToCmd(cmd)
 	cmd.Flags().String(flagMLDSAKeyFile, "", "ML-DSA-87 key file to register")
 	cmd.Flags().String(flagOldKeyFile, "", "current validator ML-DSA-87 key file, required when replacing a key")
+	cmd.Flags().Uint64("rotation-epoch", 0, "H4 validator rotation epoch (0 until the first H4 replacement)")
 	return cmd
 }

@@ -139,6 +139,33 @@ func (msg MsgUpdateClient) ValidateBasic() error {
 	return host.ClientIdentifierValidator(msg.ClientId)
 }
 
+// ValidateBasicAtHeight keeps ValidateBasic below the QOM H4 height. From H4
+// a Tendermint Misbehaviour uses the cheap capped checks; VerifyCommitLight
+// runs later in VerifyClientMessage.
+func (msg MsgUpdateClient) ValidateBasicAtHeight(height int64) error {
+	_, err := sdk.AccAddressFromBech32(msg.Signer)
+	if err != nil {
+		return errorsmod.Wrapf(ibcerrors.ErrInvalidAddress, "string could not be parsed as address: %v", err)
+	}
+	clientMsg, err := UnpackClientMessage(msg.ClientMessage)
+	if err != nil {
+		return err
+	}
+	if h, ok := clientMsg.(interface{ ValidateBasicAtHeight(int64) error }); ok {
+		if err := h.ValidateBasicAtHeight(height); err != nil {
+			return err
+		}
+	} else if err := clientMsg.ValidateBasic(); err != nil {
+		return err
+	}
+	if hdr, ok := clientMsg.(interface{ CapValidatorSetsAtHeight(int64) error }); ok {
+		if err := hdr.CapValidatorSetsAtHeight(height); err != nil {
+			return err
+		}
+	}
+	return host.ClientIdentifierValidator(msg.ClientId)
+}
+
 // UnpackInterfaces implements UnpackInterfacesMessage.UnpackInterfaces
 func (msg MsgUpdateClient) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
 	var clientMsg exported.ClientMessage

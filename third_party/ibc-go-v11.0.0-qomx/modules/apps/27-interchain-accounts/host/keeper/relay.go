@@ -68,7 +68,11 @@ func (k *Keeper) executeTx(ctx sdk.Context, sourcePort, destPort, destChannel st
 	// writeCache is called only if all msgs succeed, performing state transitions atomically
 	cacheCtx, writeCache := ctx.CacheContext()
 	for i, msg := range msgs {
-		if m, ok := msg.(sdk.HasValidateBasic); ok {
+		if h, ok := msg.(sdk.HasValidateBasicAtHeight); ok {
+			if err := h.ValidateBasicAtHeight(ctx.BlockHeight()); err != nil {
+				return nil, err
+			}
+		} else if m, ok := msg.(sdk.HasValidateBasic); ok {
 			if err := m.ValidateBasic(); err != nil {
 				return nil, err
 			}

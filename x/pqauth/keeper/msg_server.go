@@ -94,7 +94,12 @@ func (k Keeper) RotateMLDSAKey(goCtx context.Context, msg *types.MsgRotateMLDSAK
 	if !found {
 		return nil, errorsmod.Wrapf(types.ErrMLDSAKeyNotFound, "account %s has no ML-DSA-87 public key to rotate", msg.Signer)
 	}
-	payload, err := types.RotateSignBytes(addr, ctx.ChainID(), secpPub, oldPub, msg.NewPubKey)
+	var payload []byte
+	if types.HardeningV4Active(ctx.BlockHeight()) {
+		payload, err = types.RotateSignBytesAtEpoch(addr, ctx.ChainID(), secpPub, oldPub, msg.NewPubKey, k.GetAccountRotationEpoch(ctx, addr))
+	} else {
+		payload, err = types.RotateSignBytes(addr, ctx.ChainID(), secpPub, oldPub, msg.NewPubKey)
+	}
 	if err != nil {
 		return nil, errorsmod.Wrapf(err, "account %s", msg.Signer)
 	}
@@ -119,6 +124,9 @@ func (k Keeper) RotateMLDSAKey(goCtx context.Context, msg *types.MsgRotateMLDSAK
 	if types.HardeningV3Active(ctx.BlockHeight()) {
 		k.markAccountMLDSAKeyUsed(ctx, addr, oldPub)
 		k.markAccountMLDSAKeyUsed(ctx, addr, msg.NewPubKey)
+	}
+	if types.HardeningV4Active(ctx.BlockHeight()) {
+		k.incrementAccountRotationEpoch(ctx, addr)
 	}
 
 	ctx.EventManager().EmitEvent(sdk.NewEvent(
@@ -160,7 +168,16 @@ func (k Keeper) RegisterValidatorMLDSAKey(goCtx context.Context, msg *types.MsgR
 		return nil, errorsmod.Wrapf(types.ErrInvalidValidator, "account %s is not the operator of consensus address %X", msg.Signer, consAddr)
 	}
 
-	payload, err := types.ValidatorPoPSignBytes(ctx.ChainID(), consAddr, secpPub, msg.PubKey)
+	hardenedV3 := types.HardeningV3Active(ctx.BlockHeight())
+	hardenedV4 := types.HardeningV4Active(ctx.BlockHeight())
+	current, replacing := k.GetValidatorMLDSAPubKey(ctx, consAddr)
+
+	var payload []byte
+	if replacing && hardenedV4 {
+		payload, err = types.ValidatorReplaceSignBytesAtEpoch(ctx.ChainID(), consAddr, secpPub, current, msg.PubKey, k.GetValidatorRotationEpoch(ctx, consAddr))
+	} else {
+		payload, err = types.ValidatorPoPSignBytes(ctx.ChainID(), consAddr, secpPub, msg.PubKey)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -171,8 +188,7 @@ func (k Keeper) RegisterValidatorMLDSAKey(goCtx context.Context, msg *types.MsgR
 		return nil, errorsmod.Wrapf(err, "validator %X", consAddr)
 	}
 
-	hardenedV3 := types.HardeningV3Active(ctx.BlockHeight())
-	if current, found := k.GetValidatorMLDSAPubKey(ctx, consAddr); found {
+	if replacing {
 		if hardenedV3 && k.IsValidatorMLDSAKeyUsed(ctx, consAddr, msg.PubKey) {
 			return nil, errorsmod.Wrapf(types.ErrMLDSAKeyReused, "consensus address %X", consAddr)
 		}
@@ -190,6 +206,9 @@ func (k Keeper) RegisterValidatorMLDSAKey(goCtx context.Context, msg *types.MsgR
 		}
 		if hardenedV3 {
 			k.markValidatorMLDSAKeyUsed(ctx, consAddr, current)
+		}
+		if hardenedV4 {
+			k.incrementValidatorRotationEpoch(ctx, consAddr)
 		}
 	} else if err := k.SetValidatorMLDSAPubKey(ctx, consAddr, msg.PubKey); err != nil {
 		return nil, err

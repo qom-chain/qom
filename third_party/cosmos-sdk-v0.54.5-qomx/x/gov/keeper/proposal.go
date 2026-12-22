@@ -44,7 +44,11 @@ func (k Keeper) SubmitProposal(ctx context.Context, messages []sdk.Msg, metadata
 		msgTypeURLs = append(msgTypeURLs, sdk.MsgTypeURL(msg))
 
 		// perform a basic validation of the message
-		if m, ok := msg.(sdk.HasValidateBasic); ok {
+		if h, ok := msg.(sdk.HasValidateBasicAtHeight); ok {
+			if err := h.ValidateBasicAtHeight(sdkCtx.BlockHeight()); err != nil {
+				return v1.Proposal{}, errorsmod.Wrap(types.ErrInvalidProposalMsg, err.Error())
+			}
+		} else if m, ok := msg.(sdk.HasValidateBasic); ok {
 			if err := m.ValidateBasic(); err != nil {
 				return v1.Proposal{}, errorsmod.Wrap(types.ErrInvalidProposalMsg, err.Error())
 			}

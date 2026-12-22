@@ -576,12 +576,20 @@ func (app *BaseApp) validateFinalizeBlockHeight(req *abci.RequestFinalizeBlock) 
 }
 
 // validateBasicTxMsgs executes basic validator calls for messages.
-func validateBasicTxMsgs(msgs []sdk.Msg) error {
+// height is the block height of the current execution so a message can keep
+// the historical ValidateBasic path below a QOM activation height.
+func validateBasicTxMsgs(height int64, msgs []sdk.Msg) error {
 	if len(msgs) == 0 {
 		return errorsmod.Wrap(sdkerrors.ErrInvalidRequest, "must contain at least one message")
 	}
 
 	for _, msg := range msgs {
+		if h, ok := msg.(sdk.HasValidateBasicAtHeight); ok {
+			if err := h.ValidateBasicAtHeight(height); err != nil {
+				return err
+			}
+			continue
+		}
 		m, ok := msg.(sdk.HasValidateBasic)
 		if !ok {
 			continue
@@ -845,7 +853,7 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 	// run validate basic if mode != recheck.
 	// as validate basic is stateless, it is guaranteed to pass recheck, given that its passed checkTx.
 	if mode != execModeReCheck {
-		if err := validateBasicTxMsgs(msgs); err != nil {
+		if err := validateBasicTxMsgs(ctx.BlockHeight(), msgs); err != nil {
 			return sdk.GasInfo{}, nil, nil, err
 		}
 	}

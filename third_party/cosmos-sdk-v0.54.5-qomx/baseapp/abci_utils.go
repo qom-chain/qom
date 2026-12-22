@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/cockroachdb/errors"
 	abci "github.com/cometbft/cometbft/abci/types"
@@ -296,9 +297,17 @@ func (h *DefaultProposalHandler) PrepareProposalHandler() sdk.PrepareProposalHan
 			resError               error
 			selectedTxsNums        int
 			selectedTxsSignersSeqs = make(map[string]uint64)
+			verified               int
+			verifyDeadline         = time.Now().Add(DefaultPrepareProposalVerifyBudget)
 		)
 
 		mempool.SelectBy(ctx, h.mempool, req.Txs, func(memTx sdk.Tx) bool {
+			if verified >= DefaultPrepareProposalMaxVerifies || time.Now().After(verifyDeadline) {
+				// Stop selecting. Already chosen txs were verified. Later
+				// nonces of a skipped signer are not considered because the
+				// iterator stops here.
+				return false
+			}
 			unorderedTx, ok := memTx.(sdk.TxWithUnordered)
 			isUnordered := ok && unorderedTx.GetUnordered()
 			txSignersSeqs := make(map[string]uint64)
@@ -336,11 +345,32 @@ func (h *DefaultProposalHandler) PrepareProposalHandler() sdk.PrepareProposalHan
 				}
 			}
 
+			// Check remaining block capacity before the expensive verify.
+			// Encoding is enough to know the protobuf size; gas comes from
+			// the tx itself. A tx that cannot fit is skipped without verify
+			// and without being included.
+			txBz, err := h.txVerifier.TxEncode(memTx)
+			if err != nil {
+				invalidTxs = append(invalidTxs, invalidTx{tx: memTx, err: err})
+				return true
+			}
+			if fits, stop := h.txSelectorFits(uint64(req.MaxTxBytes), maxBlockGas, memTx, txBz); !fits {
+				if !isUnordered {
+					for sender, seq := range txSignersSeqs {
+						if _, ok := selectedTxsSignersSeqs[sender]; !ok {
+							selectedTxsSignersSeqs[sender] = seq - 1
+						}
+					}
+				}
+				return !stop
+			}
+
 			// NOTE: Since transaction verification was already executed in CheckTx,
 			// which calls mempool.Insert, in theory everything in the pool should be
 			// valid. But some mempool implementations may insert invalid txs, so we
 			// check again.
-			txBz, err := h.txVerifier.PrepareProposalVerifyTx(memTx)
+			verified++
+			txBz, err = h.txVerifier.PrepareProposalVerifyTx(memTx)
 			if err != nil {
 				invalidTxs = append(invalidTxs, invalidTx{tx: memTx, err: err})
 			} else {
@@ -512,6 +542,44 @@ func (ts *defaultTxSelector) Clear() {
 	ts.totalTxBytes = 0
 	ts.totalTxGas = 0
 	ts.selectedTxs = nil
+}
+
+// DefaultPrepareProposalMaxVerifies caps how many transactions PrepareProposal
+// will fully verify while filling a block. Node-local: ProcessProposal still
+// verifies every included transaction.
+const DefaultPrepareProposalMaxVerifies = 4096
+
+// DefaultPrepareProposalVerifyBudget caps wall-clock time spent verifying
+// transactions in PrepareProposal. The existing 250 ms timeout only covers
+// waiting for the recheck snapshot.
+const DefaultPrepareProposalVerifyBudget = 750 * time.Millisecond
+
+type proposalCapacity interface {
+	Fits(maxTxBytes, maxBlockGas uint64, memTx sdk.Tx, txBz []byte) (fits bool, stop bool)
+}
+
+func (h *DefaultProposalHandler) txSelectorFits(maxTxBytes, maxBlockGas uint64, memTx sdk.Tx, txBz []byte) (bool, bool) {
+	if c, ok := h.txSelector.(proposalCapacity); ok {
+		return c.Fits(maxTxBytes, maxBlockGas, memTx, txBz)
+	}
+	return true, false
+}
+
+func (ts *defaultTxSelector) Fits(maxTxBytes, maxBlockGas uint64, memTx sdk.Tx, txBz []byte) (bool, bool) {
+	txSize := uint64(cmttypes.ComputeProtoSizeForTxs([]cmttypes.Tx{txBz}))
+	var txGasLimit uint64
+	if memTx != nil {
+		if gasTx, ok := memTx.(GasTx); ok {
+			txGasLimit = gasTx.GetGas()
+		}
+	}
+	if txSize+ts.totalTxBytes > maxTxBytes {
+		return false, ts.totalTxBytes >= maxTxBytes
+	}
+	if maxBlockGas > 0 && txGasLimit+ts.totalTxGas > maxBlockGas {
+		return false, ts.totalTxGas >= maxBlockGas
+	}
+	return true, false
 }
 
 func (ts *defaultTxSelector) SelectTxForProposal(_ context.Context, maxTxBytes, maxBlockGas uint64, memTx sdk.Tx, txBz []byte) bool {

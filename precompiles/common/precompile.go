@@ -147,6 +147,7 @@ func SetupABI(
 	contract *vm.Contract,
 	readOnly bool,
 	isTransaction func(name *abi.Method) bool,
+	height int64,
 ) (method *abi.Method, args []interface{}, err error) {
 	// NOTE: This is a special case where the calling transaction does not specify a function name.
 	// In this case we default to a `fallback` or `receive` function on the contract.
@@ -182,6 +183,13 @@ func SetupABI(
 	// if the method type is `function` continue looking for arguments
 	if method.Type == abi.Function {
 		argsBz := contract.Input[4:]
+		// Queries are node-local, so the alias check applies immediately.
+		// Transaction execution changes which calls succeed, so it waits for H4.
+		if readOnly || pqauthtypes.HardeningV4Active(height) {
+			if err := CheckABIInputSize(method.Inputs, argsBz); err != nil {
+				return nil, nil, err
+			}
+		}
 		args, err = method.Inputs.Unpack(argsBz)
 		if err != nil {
 			return nil, nil, err

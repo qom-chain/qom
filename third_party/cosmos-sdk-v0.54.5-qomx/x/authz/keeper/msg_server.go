@@ -113,7 +113,7 @@ func (k Keeper) Exec(goCtx context.Context, msg *authz.MsgExec) (*authz.MsgExecR
 		return nil, err
 	}
 
-	if err := validateMsgs(msgs); err != nil {
+	if err := validateMsgs(ctx.BlockHeight(), msgs); err != nil {
 		return nil, err
 	}
 
@@ -125,8 +125,14 @@ func (k Keeper) Exec(goCtx context.Context, msg *authz.MsgExec) (*authz.MsgExecR
 	return &authz.MsgExecResponse{Results: results}, nil
 }
 
-func validateMsgs(msgs []sdk.Msg) error {
+func validateMsgs(height int64, msgs []sdk.Msg) error {
 	for i, msg := range msgs {
+		if h, ok := msg.(sdk.HasValidateBasicAtHeight); ok {
+			if err := h.ValidateBasicAtHeight(height); err != nil {
+				return errorsmod.Wrapf(err, "msg %d", i)
+			}
+			continue
+		}
 		m, ok := msg.(sdk.HasValidateBasic)
 		if !ok {
 			continue

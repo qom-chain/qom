@@ -207,7 +207,7 @@ func DefaultMempoolConfig() MempoolConfig {
 		IncludedNonceCacheSize:   4096,                   // Maximum 4096 nonces in LRU by default
 		PendingTxProposalTimeout: 250 * time.Millisecond, // 250 milliseconds to wait for rechecks
 		CheckTxTimeout:           5 * time.Second,        // 5 seconds timeout for CheckTx handler.
-		InsertQueueSize:          5_000,                  // 5000 txs maximum in the insert queue
+		InsertQueueSize:          1_024,                  // 1024 txs maximum in the insert queue
 		EnableTxTracker:          false,                  // tx lifecycle telemetry off by default
 	}
 }

@@ -93,7 +93,7 @@ func (p Precompile) Run(evm *vm.EVM, contract *vm.Contract, readonly bool) ([]by
 // Execute dispatches an ABI method. State-changing methods enforce the
 // closed-set caller, value, and exact-calldata rules before calling the keeper.
 func (p Precompile) Execute(ctx sdk.Context, evm *vm.EVM, contract *vm.Contract, readOnly bool) ([]byte, error) {
-	method, args, err := cmn.SetupABI(p.ABI, contract, readOnly, p.IsTransaction)
+	method, args, err := cmn.SetupABI(p.ABI, contract, readOnly, p.IsTransaction, ctx.BlockHeight())
 	if err != nil {
 		return nil, err
 	}

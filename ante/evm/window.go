@@ -333,7 +333,7 @@ func (d EVMWindowDecorator) verifyExemptCall(ctx sdk.Context, sender sdk.AccAddr
 		}
 		secpPub = acc.GetPubKey().Bytes()
 	}
-	return evmtypes.VerifyExemptPQAuthCall(call, sender.Bytes(), ctx.ChainID(), ethTx.Nonce(), cfg.ChainID.Uint64(), pub, secpPub)
+	return evmtypes.VerifyExemptPQAuthCallAt(call, sender.Bytes(), ctx.ChainID(), ethTx.Nonce(), cfg.ChainID.Uint64(), pub, secpPub, ctx.BlockHeight(), d.pq.GetAccountRotationEpoch(ctx, sender))
 }
 
 // PQAuthCapsKeeper is the capped-window part of the x/pqauth keeper. The

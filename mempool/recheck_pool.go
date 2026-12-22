@@ -248,6 +248,12 @@ func (m *RecheckMempool) Remove(tx sdk.Tx) error {
 	// signer tx will be dropped due to a nonce too low error on signer A.
 	// during recheck we know exactly which tx we are removing and why, and can
 	// properly unreserve the signer A's and signer B's address reservations.
+	//
+	// QOM v1.2.1: Remove stays a no-op. Evicting by (first signer, nonce)
+	// would reintroduce the multi-signer collision above, and FinalizeBlock
+	// shares this method. Included transactions leave the pool on the next
+	// recheck, which matches the exact resident tx. Poison-tx admission is
+	// closed by TxBytes size gas and the admission guards instead.
 	return nil
 }
 
@@ -633,6 +639,9 @@ const (
 	DefaultCosmosPoolMaxTx = 10_000
 	// DefaultCosmosPoolMaxTxPerSender caps resident Cosmos txs per sender.
 	DefaultCosmosPoolMaxTxPerSender = 64
+	// DefaultInsertQueueMaxBytes caps queued insert bytes on both lanes.
+	// 32 MiB is 32 maximum-size (1 MiB) transactions.
+	DefaultInsertQueueMaxBytes = 32 << 20
 )
 
 func onTransactionReplace(

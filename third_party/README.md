@@ -63,7 +63,13 @@ Files that differ from upstream:
 - `types/mempool/priority_nonce.go`
 - `types/mempool/signer_extraction_adapter.go`
 - `x/auth/ante/setup.go`
+- `x/auth/ante/basic.go`
+- `x/auth/ante/sigverify.go`
 - `x/auth/tx/service.go`
+- `x/authz/keeper/msg_server.go`
+- `baseapp/baseapp.go`
+- `baseapp/abci_utils.go`
+- `types/tx_msg.go`
 - `x/auth/vesting/msg_server.go`
 - `x/auth/vesting/types/vesting_account.go`
 - `x/bank/autocli.go`
@@ -90,6 +96,8 @@ Files added (QOM):
 
 - `types/mempool/zz_qom_nil_pubkey_test.go`
 - `types/zz_qom_coins_equiv_test.go`
+- `x/auth/ante/zz_qom_sigcount_h4_test.go`
+- `baseapp/zz_qom_prepare_proposal_budget_test.go`
 - `x/feegrant/keeper/zz_qom_granter_index_gate_test.go`
 - `x/feegrant/keeper/zz_qom_granter_prefix_test.go`
 
@@ -128,9 +136,15 @@ Upstream ibc-go v11.0.0 plus QOM changes: ICS-20 memo handling, connection clien
 Files that differ from upstream:
 
 - `modules/apps/transfer/types/transfer_authorization.go`
+- `modules/core/02-client/types/msgs.go`
 - `modules/core/03-connection/keeper/keeper.go`
 - `modules/core/04-channel/keeper/grpc_query.go`
 - `modules/core/04-channel/v2/keeper/grpc_query.go`
+- `modules/core/23-commitment/types/merkle.go`
+- `modules/light-clients/07-tendermint/client_state.go`
+- `modules/light-clients/07-tendermint/misbehaviour.go`
+- `modules/light-clients/07-tendermint/update.go`
+- `modules/light-clients/07-tendermint/upgrade.go`
 
 Files added (QOM):
 
@@ -139,3 +153,7 @@ Files added (QOM):
 - `modules/core/04-channel/keeper/zz_qom_query_limits_test.go`
 - `modules/core/04-channel/v2/keeper/qom_query_limits.go`
 - `modules/core/04-channel/v2/keeper/zz_qom_query_limits_test.go`
+- `modules/core/23-commitment/types/qom_h4.go`
+- `modules/core/23-commitment/types/zz_qom_h4_merkle_test.go`
+- `modules/light-clients/07-tendermint/qom_h4.go`
+- `modules/light-clients/07-tendermint/zz_qom_h4_misbehaviour_test.go`

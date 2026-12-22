@@ -106,6 +106,13 @@ type (
 		// doesn't require access to any other information.
 		ValidateBasic() error
 	}
+
+	// HasValidateBasicAtHeight is implemented by messages whose basic
+	// validation changes at a QOM activation height. Callers that know the
+	// block height use this so historical blocks keep the previous checks.
+	HasValidateBasicAtHeight interface {
+		ValidateBasicAtHeight(height int64) error
+	}
 )
 
 // TxDecoder unmarshals transaction bytes

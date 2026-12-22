@@ -38,6 +38,19 @@ func (vbd ValidateBasicDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulat
 			return ctx, err
 		}
 	}
+	// QOM hardening v4: message ValidateBasic that depends on height runs
+	// here as well as in baseapp, so a tx wrapper that only checks the outer
+	// envelope still sees the H4 rules. Below H4 the height-aware method
+	// keeps the v1.2.0 checks.
+	if msgs := tx.GetMsgs(); len(msgs) > 0 {
+		for _, msg := range msgs {
+			if h, ok := msg.(sdk.HasValidateBasicAtHeight); ok {
+				if err := h.ValidateBasicAtHeight(ctx.BlockHeight()); err != nil {
+					return ctx, err
+				}
+			}
+		}
+	}
 
 	return next(ctx, tx, simulate)
 }

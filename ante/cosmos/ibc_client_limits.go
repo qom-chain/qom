@@ -6,8 +6,10 @@ import (
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
+	authante "github.com/cosmos/cosmos-sdk/x/auth/ante"
 	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
 	connectionkeeper "github.com/cosmos/ibc-go/v11/modules/core/03-connection/keeper"
+	commitmenttypes "github.com/cosmos/ibc-go/v11/modules/core/23-commitment/types"
 	ibctm "github.com/cosmos/ibc-go/v11/modules/light-clients/07-tendermint"
 
 	pqauthtypes "github.com/cosmos/evm/x/pqauth/types"
@@ -26,6 +28,9 @@ func init() {
 	connectionkeeper.QOMClientExistsByHas = func(ctx sdk.Context) bool {
 		return pqauthtypes.HardeningV3Active(ctx.BlockHeight())
 	}
+	ibctm.QOMHardeningV4Active = pqauthtypes.HardeningV4Active
+	commitmenttypes.QOMHardeningV4Active = pqauthtypes.HardeningV4Active
+	authante.QOMHardeningV4Active = pqauthtypes.HardeningV4Active
 }
 
 const tendermintClientStateURL = "/ibc.lightclients.tendermint.v1.ClientState"

@@ -28,6 +28,9 @@ func (cs *ClientState) VerifyClientMessage(
 	case *Header:
 		return cs.verifyHeader(ctx, clientStore, cdc, msg)
 	case *Misbehaviour:
+		if err := verifyMisbehaviourCommits(ctx.BlockHeight(), msg); err != nil {
+			return err
+		}
 		return cs.verifyMisbehaviour(ctx, clientStore, cdc, msg)
 	default:
 		return clienttypes.ErrInvalidClientType

@@ -558,8 +558,31 @@ func (vscd ValidateSigCountDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, sim
 	}
 
 	sigCount := 0
-	for _, pk := range pubKeys {
-		sigCount += CountSubKeys(pk)
+	var signers [][]byte
+	for i, pk := range pubKeys {
+		if pk == nil && QOMHardeningV4Active != nil && QOMHardeningV4Active(ctx.BlockHeight()) {
+			if signers == nil {
+				var err error
+				signers, err = sigTx.GetSigners()
+				if err != nil {
+					return ctx, err
+				}
+			}
+			if i < len(signers) {
+				if acc := vscd.ak.GetAccount(ctx, signers[i]); acc != nil {
+					pk = acc.GetPubKey()
+				}
+			}
+			if pk == nil {
+				// Fail closed: an unresolved signer still counts as one signature
+				// so a nil pubkey cannot drive the counted total to zero.
+				sigCount++
+			} else {
+				sigCount += CountSubKeys(pk)
+			}
+		} else {
+			sigCount += CountSubKeys(pk)
+		}
 		if uint64(sigCount) > params.TxSigLimit {
 			return ctx, errorsmod.Wrapf(sdkerrors.ErrTooManySignatures,
 				"signatures: %d, limit: %d", sigCount, params.TxSigLimit)
@@ -568,6 +591,10 @@ func (vscd ValidateSigCountDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, sim
 
 	return next(ctx, tx, simulate)
 }
+
+// QOMHardeningV4Active is wired by the QOM app to its H4 activation check.
+// Nil keeps the historical CountSubKeys(nil)==0 behaviour.
+var QOMHardeningV4Active func(height int64) bool
 
 // DefaultSigVerificationGasConsumer is the default implementation of SignatureVerificationGasConsumer. It consumes gas
 // for signature verification based upon the public key type. The cost is fetched from the given params and is matched
