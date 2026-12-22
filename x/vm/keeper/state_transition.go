@@ -539,6 +539,7 @@ func (k *Keeper) ApplyMessageWithConfig(ctx sdk.Context, stateDB *statedb.StateD
 		stateDB.StartSpendMeter(msg.From)
 	}
 
+	logSnapshot := stateDB.Snapshot()
 	if contractCreation {
 		// take over the nonce management from evm:
 		// - reset sender's nonce to msg.Nonce() before calling evm.
@@ -576,6 +577,18 @@ func (k *Keeper) ApplyMessageWithConfig(ctx sdk.Context, stateDB *statedb.StateD
 		ret, leftoverGas, vmErr = evm.Call(sender.Address(), *msg.To, msg.Data, leftoverGas, convertedValue)
 	}
 
+	if pqauthtypes.HardeningV4Active(ctx.BlockHeight()) {
+		if logErr := stateDB.LogLimitError(); logErr != nil {
+			stateDB.RevertToSnapshot(logSnapshot)
+			if contractCreation {
+				stateDB.SetNonce(sender.Address(), msg.Nonce+1, tracing.NonceChangeContractCreator)
+			}
+			ret = nil
+			leftoverGas = 0
+			vmErr = logErr
+		}
+	}
+
 	if meterOn && vmErr == nil {
 		if meterErr := k.meterEVMWindowValue(stateDB, msg, balBefore); meterErr != nil {
 			// Overspend: undo the whole execution like an EVM revert. The
@@ -596,7 +609,7 @@ func (k *Keeper) ApplyMessageWithConfig(ctx sdk.Context, stateDB *statedb.StateD
 		refundQuotient = params.RefundQuotientEIP3529
 	}
 
-	if internal {
+	if internal && !pqauthtypes.HardeningV4Active(ctx.BlockHeight()) {
 		refundQuotient = 1 // full refund on internal calls
 	}
 
@@ -606,7 +619,13 @@ func (k *Keeper) ApplyMessageWithConfig(ctx sdk.Context, stateDB *statedb.StateD
 	}
 	// refund gas
 	maxUsedGas := msg.GasLimit - leftoverGas
-	refund := GasToRefund(stateDB.GetRefund(), maxUsedGas, refundQuotient)
+	var refund uint64
+	if !internal || !pqauthtypes.HardeningV4Active(ctx.BlockHeight()) {
+		// From H4, internal calls are charged in full. Refunds earned during
+		// those calls stay in the StateDB and are applied once, EIP-3529
+		// capped, by the outer transaction (GHSA-pqc8-5qh6-qxjg).
+		refund = GasToRefund(stateDB.GetRefund(), maxUsedGas, refundQuotient)
+	}
 
 	// update leftoverGas and temporaryGasUsed with refund amount
 	leftoverGas += refund

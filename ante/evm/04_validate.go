@@ -7,6 +7,7 @@ import (
 	ethtypes "github.com/ethereum/go-ethereum/core/types"
 
 	anteinterfaces "github.com/cosmos/evm/ante/interfaces"
+	pqauthtypes "github.com/cosmos/evm/x/pqauth/types"
 	evmtypes "github.com/cosmos/evm/x/vm/types"
 
 	errorsmod "cosmossdk.io/errors"
@@ -112,7 +113,7 @@ func ValidateTx(tx sdktypes.Tx) (*tx.Fee, error) {
 // are equal to the txFee coins and the txGasLimit value.
 // The function expects txFeeInfo to contains coins in the original decimal
 // representation.
-func CheckTxFee(txFeeInfo *tx.Fee, txFee *big.Int, txGasLimit uint64) error {
+func CheckTxFee(ctx sdktypes.Context, txFeeInfo *tx.Fee, txFee *big.Int, txGasLimit uint64) error {
 	if txFeeInfo == nil {
 		return nil
 	}
@@ -122,7 +123,12 @@ func CheckTxFee(txFeeInfo *tx.Fee, txFee *big.Int, txGasLimit uint64) error {
 	// BuildTx then converts uatom to aatom meaning that logic that interacts with the user
 	// will use uatom and internal processing such as the ante handler will operate based on aatom.
 	evmExtendedDenom := evmtypes.GetEVMCoinExtendedDenom()
-	if !txFeeInfo.Amount.AmountOf(evmExtendedDenom).Equal(sdkmath.NewIntFromBigInt(txFee)) {
+	if pqauthtypes.HardeningV4Active(ctx.BlockHeight()) {
+		expectedFee := sdktypes.NewCoins(sdktypes.NewCoin(evmExtendedDenom, sdkmath.NewIntFromBigInt(txFee)))
+		if !txFeeInfo.Amount.Equal(expectedFee) {
+			return errorsmod.Wrapf(errortypes.ErrInvalidRequest, "invalid AuthInfo Fee Amount (%s != %s)", txFeeInfo.Amount, expectedFee)
+		}
+	} else if !txFeeInfo.Amount.AmountOf(evmExtendedDenom).Equal(sdkmath.NewIntFromBigInt(txFee)) {
 		return errorsmod.Wrapf(errortypes.ErrInvalidRequest, "invalid AuthInfo Fee Amount (%s != %s)", txFeeInfo.Amount, txFee)
 	}
 

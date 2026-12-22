@@ -1,6 +1,7 @@
 package keeper
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	cmttypes "github.com/cometbft/cometbft/types"
 
 	evmtrace "github.com/cosmos/evm/trace"
+	pqauthtypes "github.com/cosmos/evm/x/pqauth/types"
 	"github.com/cosmos/evm/x/vm/types"
 
 	errorsmod "cosmossdk.io/errors"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/cosmos/cosmos-sdk/telemetry"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	errortypes "github.com/cosmos/cosmos-sdk/types/errors"
 )
 
 var _ types.MsgServer = &Keeper{}
@@ -36,6 +39,12 @@ func (k *Keeper) EthereumTx(goCtx context.Context, msg *types.MsgEthereumTx) (_ 
 	ctx := sdk.UnwrapSDKContext(goCtx)
 
 	tx := msg.AsTransaction()
+
+	if pqauthtypes.HardeningV4Active(ctx.BlockHeight()) {
+		if err := k.requireAnteVerifiedSender(ctx, msg); err != nil {
+			return nil, err
+		}
+	}
 
 	labels := []metrics.Label{
 		telemetry.NewLabel("tx_type", fmt.Sprintf("%d", tx.Type())),
@@ -116,6 +125,27 @@ func (k *Keeper) EthereumTx(goCtx context.Context, msg *types.MsgEthereumTx) (_ 
 	})
 
 	return response, nil
+}
+
+// requireAnteVerifiedSender returns an error unless the EVM ante handler
+// verified and charged this message for its From address. Dispatch paths that
+// skip the ante handler (authz, gov, interchain accounts) have no record.
+func (k *Keeper) requireAnteVerifiedSender(ctx sdk.Context, ethereumTxMsg *types.MsgEthereumTx) error {
+	verifiedSender, wasAnteVerified := k.ConsumeAnteVerifiedSender(ctx, ethereumTxMsg.Hash())
+	if !wasAnteVerified {
+		return errorsmod.Wrap(
+			errortypes.ErrUnauthorized,
+			"MsgEthereumTx is only executable as the single message of an Ethereum tx and cannot be dispatched by another message",
+		)
+	}
+	if !bytes.Equal(ethereumTxMsg.From, verifiedSender.Bytes()) {
+		return errorsmod.Wrapf(
+			errortypes.ErrorInvalidSigner,
+			"sender 0x%x is not the sender %s verified by the ante handler",
+			ethereumTxMsg.From, verifiedSender.Hex(),
+		)
+	}
+	return nil
 }
 
 // UpdateParams implements the gRPC MsgServer interface. When an UpdateParams

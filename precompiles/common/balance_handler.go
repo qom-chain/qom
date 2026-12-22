@@ -6,6 +6,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/tracing"
 
+	pqauthtypes "github.com/cosmos/evm/x/pqauth/types"
 	"github.com/cosmos/evm/x/vm/statedb"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -86,7 +87,11 @@ func (bh *BalanceHandler) AfterBalanceChange(ctx sdk.Context, stateDB *statedb.S
 				return fmt.Errorf("failed to parse amount from event %q: %w", banktypes.EventTypeCoinSpent, err)
 			}
 
-			stateDB.SubBalance(common.BytesToAddress(spenderAddr.Bytes()), amount, tracing.BalanceChangeUnspecified)
+			spenderEVM, ok := balanceEventAddress(ctx, spenderAddr)
+			if !ok {
+				continue
+			}
+			stateDB.SubBalance(spenderEVM, amount, tracing.BalanceChangeUnspecified)
 
 		case banktypes.EventTypeCoinReceived:
 			receiverAddr, err := ParseAddress(event, banktypes.AttributeKeyReceiver)
@@ -103,7 +108,11 @@ func (bh *BalanceHandler) AfterBalanceChange(ctx sdk.Context, stateDB *statedb.S
 				return fmt.Errorf("failed to parse amount from event %q: %w", banktypes.EventTypeCoinReceived, err)
 			}
 
-			stateDB.AddBalance(common.BytesToAddress(receiverAddr.Bytes()), amount, tracing.BalanceChangeUnspecified)
+			receiverEVM, ok := balanceEventAddress(ctx, receiverAddr)
+			if !ok {
+				continue
+			}
+			stateDB.AddBalance(receiverEVM, amount, tracing.BalanceChangeUnspecified)
 
 		default:
 			// Non-balance events are already marked as processed above
@@ -112,4 +121,15 @@ func (bh *BalanceHandler) AfterBalanceChange(ctx sdk.Context, stateDB *statedb.S
 	}
 
 	return nil
+}
+
+// balanceEventAddress maps a bank-event address onto an EVM address.
+// Below H4 the historical truncating conversion is kept. From H4 only a
+// 20-byte address is mirrored, so a longer Cosmos address cannot credit or
+// debit the 20-byte account formed by its suffix (GHSA-792f-p698-4rg8).
+func balanceEventAddress(ctx sdk.Context, addr sdk.AccAddress) (common.Address, bool) {
+	if pqauthtypes.HardeningV4Active(ctx.BlockHeight()) && len(addr.Bytes()) != common.AddressLength {
+		return common.Address{}, false
+	}
+	return common.BytesToAddress(addr.Bytes()), true
 }

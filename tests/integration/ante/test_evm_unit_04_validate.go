@@ -259,7 +259,7 @@ func (s *EvmUnitAnteTestSuite) TestCheckTxFee() {
 			}
 
 			// Function under test
-			err := evm.CheckTxFee(txFeeInfo, tc.txFee, tc.txGasLimit)
+			err := evm.CheckTxFee(s.Network.GetContext(), txFeeInfo, tc.txFee, tc.txGasLimit)
 
 			if tc.expError != nil {
 				s.Require().Error(err)

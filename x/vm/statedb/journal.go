@@ -23,6 +23,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/holiman/uint256"
 
+	pqauthtypes "github.com/cosmos/evm/x/pqauth/types"
+
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
@@ -256,7 +258,13 @@ func (ch refundChange) Dirtied() *common.Address {
 }
 
 func (ch addLogChange) Revert(s *StateDB) {
-	s.logs = s.logs[:len(s.logs)-1]
+	if n := len(s.logs); n > 0 {
+		if pqauthtypes.HardeningV4Active(s.ctx.BlockHeight()) {
+			s.logsDataSize -= len(s.logs[n-1].Data)
+			s.logs[n-1] = nil
+		}
+		s.logs = s.logs[:n-1]
+	}
 }
 
 func (ch addLogChange) Dirtied() *common.Address {

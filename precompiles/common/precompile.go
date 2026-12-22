@@ -76,6 +76,11 @@ func (p Precompile) runNativeAction(evm *vm.EVM, contract *vm.Contract, action N
 	// add precompileCall entry on the stateDB journal
 	// this allows to revert the changes within an evm tx
 	if err := stateDB.AddPrecompileFn(snapshot); err != nil {
+		// From H4, a rejected call has no journal entry that could revert this
+		// snapshot later, so drop the cache layer now (GHSA-wgpp-mgq4-63f9).
+		if pqauthtypes.HardeningV4Active(ctx.BlockHeight()) {
+			stateDB.RevertMultiStore(snapshot)
+		}
 		return nil, err
 	}
 

@@ -433,6 +433,27 @@ func (k Keeper) AddTransientGasUsed(ctx sdk.Context, gasUsed uint64) (uint64, er
 	return result, nil
 }
 
+// SetAnteVerifiedSender records that the EVM ante handler verified and charged
+// the Ethereum tx with the given hash for the given sender.
+func (k Keeper) SetAnteVerifiedSender(ctx sdk.Context, ethTxHash common.Hash, verifiedSender common.Address) {
+	ctx.ObjectStore(k.objectKey).Set(types.ObjectAnteVerifiedSenderKey(ctx.TxIndex(), ethTxHash), verifiedSender)
+}
+
+// ConsumeAnteVerifiedSender returns and removes the ante-verified sender for
+// the Ethereum tx hash in the current block transaction. The record is single
+// use, and the key includes the tx index so a leftover record cannot authorize
+// a later transaction in the same block.
+func (k Keeper) ConsumeAnteVerifiedSender(ctx sdk.Context, ethTxHash common.Hash) (common.Address, bool) {
+	objectStore := ctx.ObjectStore(k.objectKey)
+	key := types.ObjectAnteVerifiedSenderKey(ctx.TxIndex(), ethTxHash)
+	verifiedSender, ok := objectStore.Get(key).(common.Address)
+	if !ok {
+		return common.Address{}, false
+	}
+	objectStore.Delete(key)
+	return verifiedSender, true
+}
+
 // KVStoreKeys returns KVStore keys injected to keeper
 func (k Keeper) KVStoreKeys() map[string]storetypes.StoreKey {
 	return k.storeKeys

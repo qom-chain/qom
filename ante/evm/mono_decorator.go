@@ -11,6 +11,7 @@ import (
 
 	anteinterfaces "github.com/cosmos/evm/ante/interfaces"
 	feemarkettypes "github.com/cosmos/evm/x/feemarket/types"
+	pqauthtypes "github.com/cosmos/evm/x/pqauth/types"
 	evmkeeper "github.com/cosmos/evm/x/vm/keeper"
 	evmtypes "github.com/cosmos/evm/x/vm/types"
 
@@ -101,6 +102,16 @@ func (md MonoDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, ne
 	ethMsg, ethTx, err := evmtypes.UnpackEthMsg(msgs[0])
 	if err != nil {
 		return ctx, err
+	}
+
+	// From H4, the tx bytes must be exactly the envelope the signed message
+	// determines, so unsigned padding cannot occupy block space
+	// (GHSA-vpqf-rvwx-h9gr). Empty tx bytes are left to the existing checks:
+	// simulation and unit tests may omit them.
+	if pqauthtypes.HardeningV4Active(ctx.BlockHeight()) && len(ctx.TxBytes()) > 0 {
+		if err := ValidateTxEncoding(ethMsg, ctx.TxBytes()); err != nil {
+			return ctx, err
+		}
 	}
 
 	// call go-ethereum transaction validation
@@ -272,13 +283,18 @@ func (md MonoDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, ne
 
 	EmitTxHashEvent(ctx, ethMsg, uint64(ctx.TxIndex())) // #nosec G115 -- no overflow here
 
-	if err := CheckTxFee(txFeeInfo, decUtils.TxFee, decUtils.TxGasLimit); err != nil {
+	if err := CheckTxFee(ctx, txFeeInfo, decUtils.TxFee, decUtils.TxGasLimit); err != nil {
 		return ctx, err
 	}
 
 	ctx, err = CheckBlockGasLimit(ctx, decUtils.GasWanted, decUtils.MinPriority)
 	if err != nil {
 		return ctx, err
+	}
+	// From H4 the message handler executes only a tx recorded here, which
+	// rejects MsgEthereumTx dispatched by another message (GHSA-rr88-2jvc-fqwm).
+	if pqauthtypes.HardeningV4Active(ctx.BlockHeight()) {
+		md.evmKeeper.SetAnteVerifiedSender(ctx, ethTx.Hash(), fromAddr)
 	}
 
 	return next(ctx, tx, simulate)

@@ -27,6 +27,18 @@ import (
 //     (GHSA-r4w8-cwq3-38v3).
 //   - x/ibc/callbacks: gas burned by a failed EVM callback is charged to the
 //     callback gas meter (GHSA-g4j8-fp3x-266f).
+//   - precompiles: a rejected precompile call reverts its multistore snapshot
+//     (GHSA-wgpp-mgq4-63f9).
+//   - precompiles: BalanceHandler mirrors only 20-byte addresses
+//     (GHSA-792f-p698-4rg8).
+//   - x/vm: MsgEthereumTx executes only after the EVM ante handler records
+//     the verified sender (GHSA-rr88-2jvc-fqwm).
+//   - x/vm: internal EVM calls are charged without reusing the StateDB refund
+//     counter (GHSA-pqc8-5qh6-qxjg).
+//   - ante/evm: an Ethereum tx envelope must match the signed message
+//     (GHSA-vpqf-rvwx-h9gr).
+//   - x/vm: retained logs are capped at 65,536 logs and 4 MiB of log data
+//     (GHSA-7cxm-ggr3-5j9j).
 //
 // Node-local mempool, rechecker, and PrepareProposal changes in this release
 // are not gated: they never change ProcessProposal or FinalizeBlock validity.

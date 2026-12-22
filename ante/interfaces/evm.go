@@ -24,6 +24,7 @@ type EVMKeeper interface {
 	DeductTxCostsFromUserBalance(ctx sdk.Context, fees sdk.Coins, from common.Address) error
 	SpendableCoin(ctx sdk.Context, addr common.Address) *uint256.Int
 	GetParams(ctx sdk.Context) evmtypes.Params
+	SetAnteVerifiedSender(ctx sdk.Context, ethTxHash common.Hash, verifiedSender common.Address)
 }
 
 // FeeMarketKeeper exposes the required feemarket keeper interface required for ante handlers
