@@ -47,12 +47,11 @@ import (
 //
 // MainnetHardeningV4ActivationHeight is H4 on qom_33303-1.
 //
+// Coordinated upgrade height: 615000, expected around Fri 2026-12-25 04:48 UTC.
+// It is strictly above H3 (507600).
 // 0 means "not set": evmd refuses to start on qom_33303-1 while it is unset
 // (see CheckHardeningV4ActivationForChain, called from evmd/app.go).
-// Validators set the coordinated height in this constant before cutting the
-// v1.2.1 release tag. Until then the placeholder stays 0 so a draft build
-// cannot be mistaken for a mainnet binary.
-const MainnetHardeningV4ActivationHeight int64 = 0
+const MainnetHardeningV4ActivationHeight int64 = 615000
 
 // hardeningV4ActivationHeightValue is a devnet-only build override:
 //

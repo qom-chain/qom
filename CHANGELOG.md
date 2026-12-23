@@ -11,16 +11,15 @@ The upstream Cosmos EVM changelog is kept in
 - Node-local mempool hardening: rechecker sets `TxBytes`, admission caps
   oversized IBC misbehaviour and signer counts, insert queues are byte-capped,
   and PrepareProposal checks capacity before verifying a transaction.
-- Consensus fixes gated at H4 (placeholder height 0 until validators set the
-  coordinated block): IBC misbehaviour commit checks, nil-pubkey signature
-  counting, compressed merkle proofs, ML-DSA rotation epoch binding,
-  precompile ABI alias rejection, canonical gov-precompile proposal JSON,
-  IBC callback gas charged on failed EVM calls, precompile snapshot revert,
-  20-byte BalanceHandler addresses, ante-verified MsgEthereumTx, internal-call
-  refund accounting, canonical Ethereum tx envelopes, and per-transaction
-  EVM log caps.
-- H4 is unset in this draft. `evmd` refuses to start on `qom_33303-1` until
-  `MainnetHardeningV4ActivationHeight` is set.
+- Consensus fixes gated at H4 = 615000 on `qom_33303-1`: IBC misbehaviour
+  commit checks, nil-pubkey signature counting, compressed merkle proofs,
+  ML-DSA rotation epoch binding, precompile ABI alias rejection, canonical
+  gov-precompile proposal JSON, IBC callback gas charged on failed EVM calls,
+  precompile snapshot revert, 20-byte BalanceHandler addresses, ante-verified
+  MsgEthereumTx, internal-call refund accounting, canonical Ethereum tx
+  envelopes, and per-transaction EVM log caps.
+- `evmd` refuses to start on `qom_33303-1` if H4 is unset, if a devnet
+  override is present, or if H4 is not above H3 (507600).
 
 ## qom-v1.0.3
 
