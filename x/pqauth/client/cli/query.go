@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"encoding/hex"
+
 	"github.com/spf13/cobra"
 
 	"github.com/cosmos/evm/x/pqauth/types"
@@ -22,6 +24,8 @@ func GetQueryCmd() *cobra.Command {
 		GetMLDSAPubKeyCmd(),
 		GetEVMWindowCmd(),
 		GetParamsCmd(),
+		GetRotationEpochCmd(),
+		GetValidatorRotationEpochCmd(),
 	)
 	return cmd
 }
@@ -101,6 +105,56 @@ func GetParamsCmd() *cobra.Command {
 		},
 	}
 
+	flags.AddQueryFlagsToCmd(cmd)
+	return cmd
+}
+
+// GetRotationEpochCmd queries an account's ML-DSA rotation epoch.
+func GetRotationEpochCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "rotation-epoch [account]",
+		Short: "Get the ML-DSA rotation epoch for an account",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			clientCtx, err := client.GetClientQueryContext(cmd)
+			if err != nil {
+				return err
+			}
+			queryClient := types.NewRotationQueryClient(clientCtx)
+			res, err := queryClient.RotationEpoch(cmd.Context(), &types.QueryRotationEpochRequest{Account: args[0]})
+			if err != nil {
+				return err
+			}
+			return clientCtx.PrintObjectLegacy(res)
+		},
+	}
+	flags.AddQueryFlagsToCmd(cmd)
+	return cmd
+}
+
+// GetValidatorRotationEpochCmd queries a validator ML-DSA rotation epoch.
+func GetValidatorRotationEpochCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "validator-rotation-epoch [consensus-address-hex]",
+		Short: "Get the ML-DSA rotation epoch for a validator consensus address",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			clientCtx, err := client.GetClientQueryContext(cmd)
+			if err != nil {
+				return err
+			}
+			raw, err := hex.DecodeString(args[0])
+			if err != nil {
+				return err
+			}
+			queryClient := types.NewRotationQueryClient(clientCtx)
+			res, err := queryClient.ValidatorRotationEpoch(cmd.Context(), &types.QueryValidatorRotationEpochRequest{ConsensusAddress: raw})
+			if err != nil {
+				return err
+			}
+			return clientCtx.PrintObjectLegacy(res)
+		},
+	}
 	flags.AddQueryFlagsToCmd(cmd)
 	return cmd
 }

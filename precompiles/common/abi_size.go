@@ -94,11 +94,10 @@ func abiElemsCheckSize(elems []abi.Type, start int, input []byte, total *int) er
 			if err := abiValueCheckSize(elem, start+offset, input, total); err != nil {
 				return err
 			}
-		} else if elem.T == abi.TupleTy || elem.T == abi.ArrayTy {
-			if err := abiValueCheckSize(elem, fieldStart, input, total); err != nil {
-				return err
-			}
 		}
+		// Static tuples and arrays are already fully charged in headSize.
+		// Recursing here would charge their inline bytes a second time and
+		// reject canonical calls such as ics20.transfer and staking.createValidator.
 		fieldStart += abiHeadSize(elem)
 	}
 	return nil
@@ -130,15 +129,8 @@ func abiArrayCheckSize(elem abi.Type, size, start int, input []byte, total *int)
 		}
 		return nil
 	}
-	if err := abiCharge(input, total, size*elemSize); err != nil {
-		return err
-	}
-	for i := 0; i < size; i++ {
-		if err := abiValueCheckSize(elem, start+i*elemSize, input, total); err != nil {
-			return err
-		}
-	}
-	return nil
+	// Static elements are inline and already covered by this charge.
+	return abiCharge(input, total, size*elemSize)
 }
 
 func abiValueCheckSize(t abi.Type, start int, input []byte, total *int) error {

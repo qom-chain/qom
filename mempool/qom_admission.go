@@ -45,9 +45,9 @@ func admissionSignerCount(sdkTx sdk.Tx) error {
 			for _, si := range ptx.AuthInfo.SignerInfos {
 				if si == nil {
 					count++
-					continue
+				} else {
+					count += modeInfoSigCount(si.ModeInfo, 0)
 				}
-				count += modeInfoSigCount(si.ModeInfo, 0)
 				if count > admissionTxSigLimit {
 					return fmt.Errorf("admission: signatures: %d, limit: %d", count, admissionTxSigLimit)
 				}

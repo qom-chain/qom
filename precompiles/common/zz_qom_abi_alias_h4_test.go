@@ -89,7 +89,13 @@ func TestQOMSetupABIAliasGate(t *testing.T) {
 	_, _, err = SetupABI(parsed, contract, false, isTx, 10)
 	require.Error(t, err)
 
-	// Queries reject the alias regardless of height.
-	_, _, err = SetupABI(parsed, contract, true, isTx, 1)
+	// STATICCALL is read-only and still executes in FinalizeBlock, so the
+	// alias check stays off until H4. Use a non-transaction method so the
+	// read-only write-protection check does not mask the alias gate.
+	isView := func(*abi.Method) bool { return false }
+	_, args, err = SetupABI(parsed, contract, true, isView, 9)
+	require.NoError(t, err)
+	require.Len(t, args, 1)
+	_, _, err = SetupABI(parsed, contract, true, isView, 10)
 	require.Error(t, err)
 }

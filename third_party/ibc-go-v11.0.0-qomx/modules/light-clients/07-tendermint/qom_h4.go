@@ -134,6 +134,9 @@ func verifyMisbehaviourCommits(height int64, m *Misbehaviour) error {
 	if !qomH4(height) || m == nil || m.Header1 == nil || m.Header2 == nil {
 		return nil
 	}
+	if m.Header1.Commit == nil || m.Header2.Commit == nil || m.Header1.Header == nil || m.Header2.Header == nil {
+		return errorsmod.Wrap(ErrInvalidHeader, "misbehaviour header or commit cannot be nil")
+	}
 	blockID1, err := cmttypes.BlockIDFromProto(&m.Header1.Commit.BlockID)
 	if err != nil {
 		return errorsmod.Wrap(err, "invalid block ID from header 1 in misbehaviour")

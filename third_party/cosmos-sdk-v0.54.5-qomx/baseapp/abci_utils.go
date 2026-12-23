@@ -576,7 +576,7 @@ func (ts *defaultTxSelector) Fits(maxTxBytes, maxBlockGas uint64, memTx sdk.Tx, 
 	if txSize+ts.totalTxBytes > maxTxBytes {
 		return false, ts.totalTxBytes >= maxTxBytes
 	}
-	if maxBlockGas > 0 && txGasLimit+ts.totalTxGas > maxBlockGas {
+	if maxBlockGas > 0 && (ts.totalTxGas > maxBlockGas || txGasLimit > maxBlockGas-ts.totalTxGas) {
 		return false, ts.totalTxGas >= maxBlockGas
 	}
 	return true, false

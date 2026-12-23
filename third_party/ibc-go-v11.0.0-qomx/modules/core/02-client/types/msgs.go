@@ -151,17 +151,17 @@ func (msg MsgUpdateClient) ValidateBasicAtHeight(height int64) error {
 	if err != nil {
 		return err
 	}
+	if hdr, ok := clientMsg.(interface{ CapValidatorSetsAtHeight(int64) error }); ok {
+		if err := hdr.CapValidatorSetsAtHeight(height); err != nil {
+			return err
+		}
+	}
 	if h, ok := clientMsg.(interface{ ValidateBasicAtHeight(int64) error }); ok {
 		if err := h.ValidateBasicAtHeight(height); err != nil {
 			return err
 		}
 	} else if err := clientMsg.ValidateBasic(); err != nil {
 		return err
-	}
-	if hdr, ok := clientMsg.(interface{ CapValidatorSetsAtHeight(int64) error }); ok {
-		if err := hdr.CapValidatorSetsAtHeight(height); err != nil {
-			return err
-		}
 	}
 	return host.ClientIdentifierValidator(msg.ClientId)
 }

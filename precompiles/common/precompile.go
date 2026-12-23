@@ -188,9 +188,10 @@ func SetupABI(
 	// if the method type is `function` continue looking for arguments
 	if method.Type == abi.Function {
 		argsBz := contract.Input[4:]
-		// Queries are node-local, so the alias check applies immediately.
-		// Transaction execution changes which calls succeed, so it waits for H4.
-		if readOnly || pqauthtypes.HardeningV4Active(height) {
+		// STATICCALL sets readOnly during FinalizeBlock, so the alias check
+		// must follow the same H4 gate as a state-changing call. Otherwise
+		// pre-H4 execution would diverge from v1.2.0.
+		if pqauthtypes.HardeningV4Active(height) {
 			if err := CheckABIInputSize(method.Inputs, argsBz); err != nil {
 				return nil, nil, err
 			}

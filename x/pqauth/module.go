@@ -62,7 +62,16 @@ func (AppModuleBasic) ValidateGenesis(cdc codec.JSONCodec, _ client.TxEncodingCo
 	if err := cdc.UnmarshalJSON(bz, &gs); err != nil {
 		return fmt.Errorf("failed to unmarshal %s genesis state: %w", types.ModuleName, err)
 	}
-	return gs.Validate()
+	if err := gs.Validate(); err != nil {
+		return err
+	}
+	var epochs genesisRotationEpochs
+	if len(bz) > 0 {
+		if err := json.Unmarshal(bz, &epochs); err != nil {
+			return fmt.Errorf("failed to unmarshal %s rotation epochs: %w", types.ModuleName, err)
+		}
+	}
+	return nil
 }
 
 // RegisterRESTRoutes is a no-op. The module exposes gRPC.
@@ -71,6 +80,9 @@ func (AppModuleBasic) RegisterRESTRoutes(_ client.Context, _ *mux.Router) {}
 // RegisterGRPCGatewayRoutes registers the gRPC gateway routes.
 func (AppModuleBasic) RegisterGRPCGatewayRoutes(c client.Context, serveMux *runtime.ServeMux) {
 	if err := types.RegisterQueryHandlerClient(context.Background(), serveMux, types.NewQueryClient(c)); err != nil {
+		panic(err)
+	}
+	if err := types.RegisterRotationQueryHTTP(serveMux, types.NewRotationQueryClient(c)); err != nil {
 		panic(err)
 	}
 }
@@ -107,6 +119,7 @@ func (AppModule) Name() string { return types.ModuleName }
 func (am AppModule) RegisterServices(cfg module.Configurator) {
 	types.RegisterMsgServer(cfg.MsgServer(), am.keeper)
 	types.RegisterQueryServer(cfg.QueryServer(), am.keeper)
+	types.RegisterRotationQueryServer(cfg.QueryServer(), am.keeper)
 }
 
 // InitGenesis initializes the module genesis state.
@@ -114,12 +127,20 @@ func (am AppModule) InitGenesis(ctx sdk.Context, cdc codec.JSONCodec, data json.
 	var gs types.GenesisState
 	cdc.MustUnmarshalJSON(data, &gs)
 	InitGenesis(ctx, am.keeper, gs)
+	if err := importRotationEpochs(ctx, am.keeper, data); err != nil {
+		panic(err)
+	}
 	return []abci.ValidatorUpdate{}
 }
 
 // ExportGenesis exports the module genesis state.
 func (am AppModule) ExportGenesis(ctx sdk.Context, cdc codec.JSONCodec) json.RawMessage {
-	return cdc.MustMarshalJSON(ExportGenesis(ctx, am.keeper))
+	raw := cdc.MustMarshalJSON(ExportGenesis(ctx, am.keeper))
+	merged, err := mergeRotationEpochsJSON(raw, exportRotationEpochs(ctx, am.keeper))
+	if err != nil {
+		panic(err)
+	}
+	return merged
 }
 
 // RegisterStoreDecoder registers no simulation store decoder.
