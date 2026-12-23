@@ -3,7 +3,6 @@ package pqauth_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -13,54 +12,61 @@ import (
 	"github.com/cosmos/evm/x/pqauth/keeper"
 	"github.com/cosmos/evm/x/pqauth/types"
 
+	"github.com/cosmos/cosmos-sdk/codec"
+	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	"github.com/cosmos/cosmos-sdk/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
-func TestQOMRotationEpochGenesisRoundTripAndQuery(t *testing.T) {
+type rotationEpochAccounts struct{}
+
+func (rotationEpochAccounts) GetAccount(context.Context, sdk.AccAddress) sdk.AccountI {
+	return nil
+}
+
+func TestQOMRotationEpochProtoCodecGenesisRoundTrip(t *testing.T) {
+	cdc := codec.NewProtoCodec(codectypes.NewInterfaceRegistry())
+
 	ethPriv, err := ethsecp256k1.GenerateKey()
 	require.NoError(t, err)
 	addr := sdk.AccAddress(ethPriv.PubKey().Address())
 	cons := sdk.ConsAddress(bytes.Repeat([]byte{0x11}, 20))
 
-	key := storetypes.NewKVStoreKey(types.StoreKey)
-	tkey := storetypes.NewTransientStoreKey("transient_epoch")
-	ctx := testutil.DefaultContext(key, tkey)
-	k := keeper.NewKeeper(key, epochAccountKeeper{})
+	srcKey := storetypes.NewKVStoreKey(types.StoreKey)
+	srcTKey := storetypes.NewTransientStoreKey("transient_epoch_src")
+	srcCtx := testutil.DefaultContext(srcKey, srcTKey)
+	src := keeper.NewKeeper(srcKey, rotationEpochAccounts{})
+	src.SetAccountRotationEpoch(srcCtx, addr, 3)
+	src.SetValidatorRotationEpoch(srcCtx, cons, 2)
 
-	k.SetAccountRotationEpoch(ctx, addr, 3)
-	k.SetValidatorRotationEpoch(ctx, cons, 2)
+	exported := pqauth.NewAppModule(src).ExportGenesis(srcCtx, cdc)
+	require.Contains(t, string(exported), "account_rotation_epochs")
+	require.Contains(t, string(exported), "validator_rotation_epochs")
+	require.NoError(t, pqauth.AppModuleBasic{}.ValidateGenesis(cdc, nil, exported))
 
-	raw, err := json.Marshal(map[string]any{
-		"account_rotation_epochs":   []map[string]any{{"account": addr.String(), "epoch": 3}},
-		"validator_rotation_epochs": []map[string]any{{"consensus_address": []byte(cons), "epoch": 2}},
-	})
-	require.NoError(t, err)
+	dstKey := storetypes.NewKVStoreKey(types.StoreKey)
+	dstTKey := storetypes.NewTransientStoreKey("transient_epoch_dst")
+	dstCtx := testutil.DefaultContext(dstKey, dstTKey)
+	dst := keeper.NewKeeper(dstKey, rotationEpochAccounts{})
+	pqauth.NewAppModule(dst).InitGenesis(dstCtx, cdc, exported)
+	require.Equal(t, uint64(3), dst.GetAccountRotationEpoch(dstCtx, addr))
+	require.Equal(t, uint64(2), dst.GetValidatorRotationEpoch(dstCtx, cons))
 
-	key2 := storetypes.NewKVStoreKey(types.StoreKey)
-	tkey2 := storetypes.NewTransientStoreKey("transient_epoch2")
-	ctx2 := testutil.DefaultContext(key2, tkey2)
-	k2 := keeper.NewKeeper(key2, epochAccountKeeper{})
-	require.NoError(t, k2.InitGenesis(ctx2, *types.DefaultGenesisState()))
-	require.Equal(t, uint64(0), k2.GetAccountRotationEpoch(ctx2, addr))
-	require.NoError(t, pqauth.ImportRotationEpochs(ctx2, k2, raw))
-	require.Equal(t, uint64(3), k2.GetAccountRotationEpoch(ctx2, addr))
-	require.Equal(t, uint64(2), k2.GetValidatorRotationEpoch(ctx2, cons))
-
-	// A genesis document that omits the epoch fields imports cleanly.
-	require.NoError(t, pqauth.ImportRotationEpochs(ctx2, k2, []byte(`{"keys":[],"windows":[],"params":{}}`)))
-
-	res, err := k2.RotationEpoch(ctx2, &types.QueryRotationEpochRequest{Account: addr.String()})
+	res, err := dst.RotationEpoch(dstCtx, &types.QueryRotationEpochRequest{Account: addr.String()})
 	require.NoError(t, err)
 	require.Equal(t, uint64(3), res.Epoch)
-	vres, err := k2.ValidatorRotationEpoch(ctx2, &types.QueryValidatorRotationEpochRequest{ConsensusAddress: cons})
+	vres, err := dst.ValidatorRotationEpoch(dstCtx, &types.QueryValidatorRotationEpochRequest{ConsensusAddress: cons})
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), vres.Epoch)
-}
 
-type epochAccountKeeper struct{}
-
-func (epochAccountKeeper) GetAccount(_ context.Context, _ sdk.AccAddress) sdk.AccountI {
-	return nil
+	legacy := []byte(`{"keys":[],"windows":[],"params":{"evm_window_duration":100},"validator_keys":[]}`)
+	require.NoError(t, pqauth.AppModuleBasic{}.ValidateGenesis(cdc, nil, legacy))
+	legacyKey := storetypes.NewKVStoreKey(types.StoreKey)
+	legacyTKey := storetypes.NewTransientStoreKey("transient_epoch_legacy")
+	legacyCtx := testutil.DefaultContext(legacyKey, legacyTKey)
+	legacyKeeper := keeper.NewKeeper(legacyKey, rotationEpochAccounts{})
+	pqauth.NewAppModule(legacyKeeper).InitGenesis(legacyCtx, cdc, legacy)
+	require.Equal(t, uint64(0), legacyKeeper.GetAccountRotationEpoch(legacyCtx, addr))
+	require.Equal(t, uint64(0), legacyKeeper.GetValidatorRotationEpoch(legacyCtx, cons))
 }

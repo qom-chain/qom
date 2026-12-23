@@ -19,9 +19,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Query_MLDSAPubKey_FullMethodName = "/cosmos.evm.pqauth.v1.Query/MLDSAPubKey"
-	Query_EVMWindow_FullMethodName   = "/cosmos.evm.pqauth.v1.Query/EVMWindow"
-	Query_Params_FullMethodName      = "/cosmos.evm.pqauth.v1.Query/Params"
+	Query_MLDSAPubKey_FullMethodName            = "/cosmos.evm.pqauth.v1.Query/MLDSAPubKey"
+	Query_EVMWindow_FullMethodName              = "/cosmos.evm.pqauth.v1.Query/EVMWindow"
+	Query_Params_FullMethodName                 = "/cosmos.evm.pqauth.v1.Query/Params"
+	Query_RotationEpoch_FullMethodName          = "/cosmos.evm.pqauth.v1.Query/RotationEpoch"
+	Query_ValidatorRotationEpoch_FullMethodName = "/cosmos.evm.pqauth.v1.Query/ValidatorRotationEpoch"
 )
 
 // QueryClient is the client API for Query service.
@@ -36,6 +38,10 @@ type QueryClient interface {
 	EVMWindow(ctx context.Context, in *QueryEVMWindowRequest, opts ...grpc.CallOption) (*QueryEVMWindowResponse, error)
 	// Params queries the pqauth module parameters.
 	Params(ctx context.Context, in *QueryParamsRequest, opts ...grpc.CallOption) (*QueryParamsResponse, error)
+	// RotationEpoch queries an account's current ML-DSA rotation epoch.
+	RotationEpoch(ctx context.Context, in *QueryRotationEpochRequest, opts ...grpc.CallOption) (*QueryRotationEpochResponse, error)
+	// ValidatorRotationEpoch queries a validator's current ML-DSA rotation epoch.
+	ValidatorRotationEpoch(ctx context.Context, in *QueryValidatorRotationEpochRequest, opts ...grpc.CallOption) (*QueryValidatorRotationEpochResponse, error)
 }
 
 type queryClient struct {
@@ -76,6 +82,26 @@ func (c *queryClient) Params(ctx context.Context, in *QueryParamsRequest, opts .
 	return out, nil
 }
 
+func (c *queryClient) RotationEpoch(ctx context.Context, in *QueryRotationEpochRequest, opts ...grpc.CallOption) (*QueryRotationEpochResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QueryRotationEpochResponse)
+	err := c.cc.Invoke(ctx, Query_RotationEpoch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *queryClient) ValidatorRotationEpoch(ctx context.Context, in *QueryValidatorRotationEpochRequest, opts ...grpc.CallOption) (*QueryValidatorRotationEpochResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QueryValidatorRotationEpochResponse)
+	err := c.cc.Invoke(ctx, Query_ValidatorRotationEpoch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // QueryServer is the server API for Query service.
 // All implementations must embed UnimplementedQueryServer
 // for forward compatibility.
@@ -88,6 +114,10 @@ type QueryServer interface {
 	EVMWindow(context.Context, *QueryEVMWindowRequest) (*QueryEVMWindowResponse, error)
 	// Params queries the pqauth module parameters.
 	Params(context.Context, *QueryParamsRequest) (*QueryParamsResponse, error)
+	// RotationEpoch queries an account's current ML-DSA rotation epoch.
+	RotationEpoch(context.Context, *QueryRotationEpochRequest) (*QueryRotationEpochResponse, error)
+	// ValidatorRotationEpoch queries a validator's current ML-DSA rotation epoch.
+	ValidatorRotationEpoch(context.Context, *QueryValidatorRotationEpochRequest) (*QueryValidatorRotationEpochResponse, error)
 	mustEmbedUnimplementedQueryServer()
 }
 
@@ -106,6 +136,12 @@ func (UnimplementedQueryServer) EVMWindow(context.Context, *QueryEVMWindowReques
 }
 func (UnimplementedQueryServer) Params(context.Context, *QueryParamsRequest) (*QueryParamsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Params not implemented")
+}
+func (UnimplementedQueryServer) RotationEpoch(context.Context, *QueryRotationEpochRequest) (*QueryRotationEpochResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RotationEpoch not implemented")
+}
+func (UnimplementedQueryServer) ValidatorRotationEpoch(context.Context, *QueryValidatorRotationEpochRequest) (*QueryValidatorRotationEpochResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ValidatorRotationEpoch not implemented")
 }
 func (UnimplementedQueryServer) mustEmbedUnimplementedQueryServer() {}
 func (UnimplementedQueryServer) testEmbeddedByValue()               {}
@@ -182,6 +218,42 @@ func _Query_Params_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Query_RotationEpoch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryRotationEpochRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QueryServer).RotationEpoch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Query_RotationEpoch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QueryServer).RotationEpoch(ctx, req.(*QueryRotationEpochRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Query_ValidatorRotationEpoch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryValidatorRotationEpochRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QueryServer).ValidatorRotationEpoch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Query_ValidatorRotationEpoch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QueryServer).ValidatorRotationEpoch(ctx, req.(*QueryValidatorRotationEpochRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Query_ServiceDesc is the grpc.ServiceDesc for Query service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -200,6 +272,14 @@ var Query_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Params",
 			Handler:    _Query_Params_Handler,
+		},
+		{
+			MethodName: "RotationEpoch",
+			Handler:    _Query_RotationEpoch_Handler,
+		},
+		{
+			MethodName: "ValidatorRotationEpoch",
+			Handler:    _Query_ValidatorRotationEpoch_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

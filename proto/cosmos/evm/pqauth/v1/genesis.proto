@@ -38,6 +38,28 @@ message GenesisState {
   Params params = 3 [(gogoproto.nullable) = false];
   // validator_keys are the consensus address to ML-DSA-87 public key bindings.
   repeated ValidatorMLDSAKey validator_keys = 4 [(gogoproto.nullable) = false];
+  // account_rotation_epochs are the H4 ML-DSA rotation epochs for accounts.
+  // Genesis files that omit this field import every account at epoch 0.
+  repeated AccountRotationEpoch account_rotation_epochs = 5 [(gogoproto.nullable) = false];
+  // validator_rotation_epochs are the H4 ML-DSA rotation epochs for validators.
+  // Genesis files that omit this field import every validator at epoch 0.
+  repeated ValidatorRotationEpoch validator_rotation_epochs = 6 [(gogoproto.nullable) = false];
+}
+
+// AccountRotationEpoch is one account's H4 ML-DSA rotation epoch.
+message AccountRotationEpoch {
+  // account is the bech32 account address.
+  string account = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  // epoch is the current rotation epoch. Zero is the default and may be omitted.
+  uint64 epoch = 2;
+}
+
+// ValidatorRotationEpoch is one validator's H4 ML-DSA rotation epoch.
+message ValidatorRotationEpoch {
+  // consensus_address is the raw CometBFT consensus address.
+  bytes consensus_address = 1;
+  // epoch is the current rotation epoch. Zero is the default and may be omitted.
+  uint64 epoch = 2;
 }
 
 // MLDSAKey is one account's registered ML-DSA-87 public key.

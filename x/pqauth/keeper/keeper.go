@@ -270,6 +270,33 @@ func (k Keeper) InitGenesis(ctx sdk.Context, gs types.GenesisState) error {
 			return err
 		}
 	}
+
+	seenAccountEpochs := make(map[string]struct{}, len(gs.AccountRotationEpochs))
+	for _, item := range gs.AccountRotationEpochs {
+		addr, err := sdk.AccAddressFromBech32(item.Account)
+		if err != nil {
+			return err
+		}
+		id := string(addr)
+		if _, ok := seenAccountEpochs[id]; ok {
+			return types.ErrMLDSAKeyExists
+		}
+		seenAccountEpochs[id] = struct{}{}
+		k.SetAccountRotationEpoch(ctx, addr, item.Epoch)
+	}
+
+	seenValidatorEpochs := make(map[string]struct{}, len(gs.ValidatorRotationEpochs))
+	for _, item := range gs.ValidatorRotationEpochs {
+		if len(item.ConsensusAddress) != types.ConsensusAddressSize {
+			return types.ErrInvalidValidator
+		}
+		id := string(item.ConsensusAddress)
+		if _, ok := seenValidatorEpochs[id]; ok {
+			return types.ErrMLDSAKeyExists
+		}
+		seenValidatorEpochs[id] = struct{}{}
+		k.SetValidatorRotationEpoch(ctx, sdk.ConsAddress(item.ConsensusAddress), item.Epoch)
+	}
 	return nil
 }
 

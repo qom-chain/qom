@@ -55,5 +55,25 @@ func ExportGenesis(ctx sdk.Context, k keeper.Keeper) *types.GenesisState {
 		})
 		return false
 	})
+	k.IterateAccountRotationEpochs(ctx, func(addr sdk.AccAddress, epoch uint64) bool {
+		if epoch > 0 {
+			gs.AccountRotationEpochs = append(gs.AccountRotationEpochs, types.AccountRotationEpoch{
+				Account: addr.String(),
+				Epoch:   epoch,
+			})
+		}
+		return false
+	})
+	k.IterateValidatorRotationEpochs(ctx, func(consAddr sdk.ConsAddress, epoch uint64) bool {
+		if epoch > 0 {
+			address := make([]byte, len(consAddr))
+			copy(address, consAddr)
+			gs.ValidatorRotationEpochs = append(gs.ValidatorRotationEpochs, types.ValidatorRotationEpoch{
+				ConsensusAddress: address,
+				Epoch:            epoch,
+			})
+		}
+		return false
+	})
 	return gs
 }

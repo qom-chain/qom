@@ -24,7 +24,13 @@ func (gs GenesisState) Validate() error {
 	if err := validateWindows(gs.Windows); err != nil {
 		return err
 	}
-	return validateValidatorKeys(gs.ValidatorKeys)
+	if err := validateValidatorKeys(gs.ValidatorKeys); err != nil {
+		return err
+	}
+	if err := validateAccountRotationEpochs(gs.AccountRotationEpochs); err != nil {
+		return err
+	}
+	return validateValidatorRotationEpochs(gs.ValidatorRotationEpochs)
 }
 
 func validateKeys(keys []MLDSAKey) error {
@@ -77,6 +83,37 @@ func validateValidatorKeys(keys []ValidatorMLDSAKey) error {
 		id := string(key.ConsensusAddress)
 		if _, ok := seen[id]; ok {
 			return errorsmod.Wrap(ErrMLDSAKeyExists, "duplicate validator consensus address")
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
+}
+
+func validateAccountRotationEpochs(epochs []AccountRotationEpoch) error {
+	seen := make(map[string]struct{}, len(epochs))
+	for _, item := range epochs {
+		addr, err := sdk.AccAddressFromBech32(item.Account)
+		if err != nil {
+			return errorsmod.Wrapf(err, "invalid account %s", item.Account)
+		}
+		id := string(addr)
+		if _, ok := seen[id]; ok {
+			return errorsmod.Wrapf(ErrMLDSAKeyExists, "duplicate account rotation epoch %s", item.Account)
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
+}
+
+func validateValidatorRotationEpochs(epochs []ValidatorRotationEpoch) error {
+	seen := make(map[string]struct{}, len(epochs))
+	for _, item := range epochs {
+		if len(item.ConsensusAddress) != ConsensusAddressSize {
+			return errorsmod.Wrapf(ErrInvalidValidator, "consensus address must be %d bytes, got %d", ConsensusAddressSize, len(item.ConsensusAddress))
+		}
+		id := string(item.ConsensusAddress)
+		if _, ok := seen[id]; ok {
+			return errorsmod.Wrap(ErrMLDSAKeyExists, "duplicate validator rotation epoch")
 		}
 		seen[id] = struct{}{}
 	}

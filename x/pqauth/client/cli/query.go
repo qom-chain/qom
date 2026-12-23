@@ -120,12 +120,12 @@ func GetRotationEpochCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			queryClient := types.NewRotationQueryClient(clientCtx)
+			queryClient := types.NewQueryClient(clientCtx)
 			res, err := queryClient.RotationEpoch(cmd.Context(), &types.QueryRotationEpochRequest{Account: args[0]})
 			if err != nil {
 				return err
 			}
-			return clientCtx.PrintObjectLegacy(res)
+			return clientCtx.PrintProto(res)
 		},
 	}
 	flags.AddQueryFlagsToCmd(cmd)
@@ -147,12 +147,12 @@ func GetValidatorRotationEpochCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			queryClient := types.NewRotationQueryClient(clientCtx)
+			queryClient := types.NewQueryClient(clientCtx)
 			res, err := queryClient.ValidatorRotationEpoch(cmd.Context(), &types.QueryValidatorRotationEpochRequest{ConsensusAddress: raw})
 			if err != nil {
 				return err
 			}
-			return clientCtx.PrintObjectLegacy(res)
+			return clientCtx.PrintProto(res)
 		},
 	}
 	flags.AddQueryFlagsToCmd(cmd)
