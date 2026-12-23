@@ -30,6 +30,7 @@ is built to move to full post-quantum signing as wallets support it.
 
 ## Documentation
 
+- [Post-Quantum Proof & Independent Verification](POST_QUANTUM_PROOF.md): live ML-DSA-87 consensus, Quantum Vault (`0x0402`), and verification steps
 - [Run a validator](docs/validator-join.md): build, node setup, key security, joining, operations
 - [Mainnet parameters, genesis, and full node setup](docs/mainnet.md)
 - [Add QOM to MetaMask](docs/mainnet.md#add-qom-to-metamask)
