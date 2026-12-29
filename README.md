@@ -56,3 +56,6 @@ Please report vulnerabilities privately. See [SECURITY.md](SECURITY.md).
 
 Apache 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). QOM is built on
 [Cosmos EVM](https://github.com/cosmos/evm), Cosmos SDK, and CometBFT.
+
+<!-- pqb-verify-232 -->
+pqb-verify-232
