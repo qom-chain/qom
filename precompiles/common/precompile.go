@@ -145,18 +145,32 @@ func (p Precompile) runNativeAction(evm *vm.EVM, contract *vm.Contract, action N
 	return bz, nil
 }
 
-// QueryContext isolates non-transaction precompile queries on a discarded
-// CacheContext once H5 is active (GHSA-jm8v-28c7-5pf6). Any store writes or
-// events produced by underlying SDK query handlers (such as x/gov Tally
-// removing votes or x/distribution IncrementValidatorPeriod) stay confined to
-// the discarded cache and are never committed to the parent StateDB store,
+type snapshotMultiStore interface {
+	Snapshot() int
+	RevertToSnapshot(int)
+}
+
+// QueryContext isolates non-transaction precompile queries once H5 is active
+// (GHSA-jm8v-28c7-5pf6). Any store writes or events produced by underlying SDK
+// query handlers (such as x/gov Tally removing votes or x/distribution
+// IncrementValidatorPeriod) are discarded by the returned cleanup function,
 // while the shared GasMeter continues to charge exact deterministic gas.
-func QueryContext(ctx sdk.Context) sdk.Context {
+//
+// Live EVM transactions execute on StateDB's *snapshotmulti.Store, whose
+// CacheMultiStore() returns the store in-place after pushing a snapshot.
+// Therefore, when ctx.MultiStore() implements Snapshot/RevertToSnapshot we push
+// a snapshot, swap in a fresh EventManager, and revert the snapshot in cleanup.
+func QueryContext(ctx sdk.Context) (sdk.Context, func()) {
 	if !pqauthtypes.HardeningV5Active(ctx.BlockHeight()) {
-		return ctx
+		return ctx, func() {}
+	}
+	if ms, ok := ctx.MultiStore().(snapshotMultiStore); ok {
+		snap := ms.Snapshot()
+		qCtx := ctx.WithEventManager(sdk.NewEventManager())
+		return qCtx, func() { ms.RevertToSnapshot(snap) }
 	}
 	cacheCtx, _ := ctx.CacheContext()
-	return cacheCtx
+	return cacheCtx, func() {}
 }
 
 // SetupABI runs the initial setup required to run a transaction or a query.

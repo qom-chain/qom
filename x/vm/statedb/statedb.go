@@ -936,8 +936,44 @@ func isDeferrableFreshEmpty(obj *stateObject) bool {
 	return acct.lockedBalance == nil || acct.lockedBalance.Sign() == 0
 }
 
+type selfDestructSupplyReconciler interface {
+	GetEVMBalanceAndSupply(ctx sdk.Context, addrs []common.Address) (sumBalances *big.Int, totalSupply *big.Int)
+	BurnDestroyedEVMSupply(ctx sdk.Context, amount *big.Int) error
+}
+
 func (s *StateDB) writeDirties(ctx sdk.Context, deferFresh bool) error {
-	for _, addr := range s.journal.sortedDirties() {
+	dirties := s.journal.sortedDirties()
+
+	var (
+		reconciler   selfDestructSupplyReconciler
+		reconcile    bool
+		writtenAddrs []common.Address
+		sumBefore    *big.Int
+		supplyBefore *big.Int
+	)
+	if pqauthtypes.HardeningV5Active(ctx.BlockHeight()) {
+		if r, ok := s.keeper.(selfDestructSupplyReconciler); ok {
+			hasSelfDestruct := false
+			writtenAddrs = make([]common.Address, 0, len(dirties))
+			for _, addr := range dirties {
+				obj := s.stateObjects[addr]
+				if deferFresh && isDeferrableFreshEmpty(obj) {
+					continue
+				}
+				writtenAddrs = append(writtenAddrs, addr)
+				if obj.selfDestructed {
+					hasSelfDestruct = true
+				}
+			}
+			if hasSelfDestruct {
+				reconciler = r
+				reconcile = true
+				sumBefore, supplyBefore = reconciler.GetEVMBalanceAndSupply(ctx, writtenAddrs)
+			}
+		}
+	}
+
+	for _, addr := range dirties {
 		obj := s.stateObjects[addr]
 		if deferFresh && isDeferrableFreshEmpty(obj) {
 			continue
@@ -976,5 +1012,22 @@ func (s *StateDB) writeDirties(ctx sdk.Context, deferFresh bool) error {
 			}
 		}
 	}
+
+	if reconcile {
+		// GHSA-r2rq-4qfm-5rqc / EIP-6780: reconcile any native EVM balance
+		// destroyed by same-tx SELFDESTRUCT(this) (or post-self-destruct sends
+		// to a deleted contract) whose sender debit was written via
+		// UncheckedSetBalance without decrementing x/bank TotalSupply.
+		sumAfter, supplyAfter := reconciler.GetEVMBalanceAndSupply(ctx, writtenAddrs)
+		balDrop := new(big.Int).Sub(sumBefore, sumAfter)
+		supplyDrop := new(big.Int).Sub(supplyBefore, supplyAfter)
+		unburned := new(big.Int).Sub(balDrop, supplyDrop)
+		if unburned.Sign() > 0 {
+			if err := reconciler.BurnDestroyedEVMSupply(ctx, unburned); err != nil {
+				return errorsmod.Wrap(err, "failed to burn self-destructed EVM supply")
+			}
+		}
+	}
+
 	return nil
 }

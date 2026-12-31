@@ -16,6 +16,7 @@ import (
 	"github.com/cosmos/evm/x/vm/types"
 
 	errorsmod "cosmossdk.io/errors"
+	sdkmath "cosmossdk.io/math"
 
 	"github.com/cosmos/cosmos-sdk/store/v2/prefix"
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
@@ -479,4 +480,40 @@ func (k *Keeper) DeleteAccount(ctx sdk.Context, addr common.Address) error {
 	)
 
 	return nil
+}
+
+// GetEVMBalanceAndSupply returns the sum of x/bank EVM-extended-denom balances
+// across addrs and the current x/bank TotalSupply for the EVM extended denom.
+func (k *Keeper) GetEVMBalanceAndSupply(ctx sdk.Context, addrs []common.Address) (*big.Int, *big.Int) {
+	evmDenom := types.GetEVMCoinDenom()
+	extDenom := types.GetEVMCoinExtendedDenom()
+	sum := new(big.Int)
+	for _, addr := range addrs {
+		bal := k.bankWrapper.GetBalance(ctx, sdk.AccAddress(addr.Bytes()), evmDenom)
+		sum.Add(sum, bal.Amount.BigInt())
+	}
+	supply := k.bankWrapper.GetSupply(ctx, extDenom).Amount.BigInt()
+	return sum, supply
+}
+
+// BurnDestroyedEVMSupply decrements x/bank TotalSupply by amount (in EVM
+// extended denom) when EVM self-destruct destroys native balance whose sender
+// debit was persisted via UncheckedSetBalance (GHSA-r2rq-4qfm-5rqc / EIP-6780).
+func (k *Keeper) BurnDestroyedEVMSupply(ctx sdk.Context, amount *big.Int) error {
+	if amount == nil || amount.Sign() <= 0 {
+		return nil
+	}
+	evmDenom := types.GetEVMCoinDenom()
+	extDenom := types.GetEVMCoinExtendedDenom()
+	evmAddr := k.accountKeeper.GetModuleAddress(types.ModuleName)
+	cur := k.bankWrapper.GetBalance(ctx, evmAddr, evmDenom)
+	burnInt := sdkmath.NewIntFromBigInt(amount)
+	// Temporarily credit the evm module account via UncheckedSetBalance (no
+	// supply change), then BurnCoins so x/bank decrements TotalSupply and
+	// restores evmAddr's exact prior balance while emitting coin_burn.
+	creditCoin := sdk.NewCoin(extDenom, cur.Amount.Add(burnInt))
+	if err := k.bankWrapper.UncheckedSetBalance(ctx, evmAddr, creditCoin); err != nil {
+		return err
+	}
+	return k.bankWrapper.BurnCoins(ctx, types.ModuleName, sdk.NewCoins(sdk.NewCoin(extDenom, burnInt)))
 }

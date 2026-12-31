@@ -98,7 +98,9 @@ func (p Precompile) Execute(ctx sdk.Context, evm *vm.EVM, contract *vm.Contract,
 		return nil, err
 	}
 	if !p.IsTransaction(method) {
-		ctx = cmn.QueryContext(ctx)
+		var cleanup func()
+		ctx, cleanup = cmn.QueryContext(ctx)
+		defer cleanup()
 	}
 
 	if p.IsTransaction(method) {

@@ -124,7 +124,9 @@ func (p Precompile) Execute(ctx sdk.Context, contract *vm.Contract, readOnly boo
 		return nil, err
 	}
 	if !p.IsTransaction(method) {
-		ctx = cmn.QueryContext(ctx)
+		var cleanup func()
+		ctx, cleanup = cmn.QueryContext(ctx)
+		defer cleanup()
 	}
 
 	var bz []byte
