@@ -4,7 +4,8 @@ This guide takes a new operator from an empty Linux server to an active,
 signing validator on QOM mainnet (`qom_33303-1`). The binary for each
 step is named in section 3. Run the steps in order.
 
-QOM is the network (Quantum Operating Machine). QOMX is its token. QOM is a
+QOM is the network (Quantum Operating Machine).
+QOMX is its native token (0% burn). QOM is a
 hybrid post-quantum chain: accounts and wallets use standard secp256k1 keys,
 so MetaMask and other Ethereum tooling work unchanged, and accounts and
 validators can add an ML-DSA-87 (FIPS 204, Dilithium) key on top. The
@@ -49,7 +50,7 @@ All values below were read from live mainnet.
 | --- | --- |
 | Cosmos chain ID (`--chain-id`) | `qom_33303-1` |
 | EVM chain ID (MetaMask) | `33303` |
-| Token | QOMX, 18 decimals |
+| Token | QOMX, native token, 18 decimals, 0% burn |
 | Base denom | `aqomx` (1 QOMX = 10^18 aqomx) |
 | Minimum gas price | `47619047619048aqomx` |
 | Block time | about 5 seconds |
@@ -106,7 +107,7 @@ The node stores about 20 KB per block today, roughly 130 GB a year at
 5-second blocks. Leave headroom for growth and for traffic spikes.
 
 The published release binaries need glibc 2.38 or newer at runtime, the
-same requirement for v1.0.3, v1.1.0 and v1.2.0. Debian 13 and Ubuntu 24.04
+same requirement for v1.0.3, v1.1.0, v1.2.0, v1.2.1 and v1.2.2. Debian 13 and Ubuntu 24.04
 meet it (Ubuntu 24.04 has glibc 2.39). Ubuntu 22.04 and Debian 12 do not,
 and the binary will not start there.
 
@@ -157,45 +158,58 @@ the release binary; see "Why the release binary matters" below.
 | --- | --- | --- | --- |
 | v1.0.3 | `qom-v1.0.3` | from genesis until height 266600 (`v1.1.0-quantum-vault`) | `dc9ecf84ffe647582fb0faf0c012144860cfd3e5e719fdd70fe89f1cecdf4dae` |
 | v1.1.0 | `qom-v1.1.0` | historical, from height 266600 until height 507600. A new node does not run it. Do not run it at or after 507600. | `b9b74065e318ee39c9a715459f705f73d03e17275aeb3e0baeb9694e017d5779` |
-| v1.2.0 | `qom-v1.2.0-hardening-v3.1` | **current release**, from height 266600 onward, including across height 507600. Commit `1d1fdf1ac0c4cf0e247e3049cf462b1db8339bcc`. | `7f513464c9a74be6d5de285b2560b2e1c91e34009d51248d03df1a0062b37969` |
+| v1.2.0 | `qom-v1.2.0-hardening-v3.1` | historical, from height 266600 until H4 = 615,000; activates its fixes at 507600. Do not run it at or after 615000. Commit `1d1fdf1ac0c4cf0e247e3049cf462b1db8339bcc`. Go 1.27.3. | `7f513464c9a74be6d5de285b2560b2e1c91e34009d51248d03df1a0062b37969` |
+| v1.2.1 | `qom-v1.2.1` | historical, from height 266600 until H5 = 739,000; activates its fixes at H4 = 615,000. Do not run it at or after 739000. Commit `e584e1c6fef150b25add1a6c895ffcbbd577f365`. Go 1.26.11. | `57bfc7c0cc310781e06f12da6a2f7dd6f9df9c9467e68667e8a96f6abbfc5192` |
+| v1.2.2 | `qom-v1.2.2` | **current release**, from height 266600 onward, including across heights 507600, H4 = 615,000 and H5 = 739,000. Commit `9e7b65e4624c954453088dc41c1461f0b5f5266a`. Go 1.27.5. | `fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b` |
 
-v1.0.3 and v1.1.0 share the toolchain in section 3.1. v1.2.0 does not:
-its hash comes from the recipe in section 3.2 (Go 1.27.3, a different
-module-cache path, and no `strip`).
+v1.0.3 and v1.1.0 share the toolchain in section 3.1. The current v1.2.2
+release is built with Go 1.27.5; get it in section 3.2. The historical
+v1.2.0 hash comes from the recipe in section 3.2.2 (Go 1.27.3, a different
+module-cache path, and no `strip`). The historical v1.2.1 binary
+(`evmd-v1.2.1-linux-amd64` from
+[release qom-v1.2.1](https://github.com/qom-chain/qom/releases/tag/qom-v1.2.1))
+was built with Go 1.26.11.
 
 The `v1.1.0-quantum-vault` upgrade ran at height 266600 on 2026-12-03 at
-21:00 UTC. v1.2.0 is the current release. It is a binary swap on top of
-v1.1.0: there is no second governance proposal and no halt at its
-activation block. Consensus fixes switch on at block **507600**, expected
-around 15:00 UTC on Friday 2026-12-18. If blocks run faster, that can be
-as early as about 11:00 UTC. Below 507600, v1.2.0 produces the same state
-as v1.1.0. v1.2.0 also carries the `v1.1.0-quantum-vault` upgrade handler,
-so a node that is catching up swaps straight from v1.0.3 to v1.2.0 at
-height 266600 and does not stop on v1.1.0 in between.
+21:00 UTC. v1.2.2 is the current release. v1.2.0, v1.2.1 and v1.2.2 are
+coordinated binary swaps: no further governance proposal, no upgrade
+handler and no halt at their activation blocks.
+
+| Release | Activation | What switches on |
+| --- | --- | --- |
+| v1.2.0 | H3 = 507600 | Resource-limit and gas-accounting fixes, including a one-time feegrant index backfill (section 14.2). |
+| v1.2.1 | **H4 = 615,000** | IBC, signature, ML-DSA key rotation, precompile and EVM fixes (section 14.3). |
+| v1.2.2 | **H5 = 739,000** | Precompile query isolation, CometBFT BFT Time, EVM state accounting and module account protection fixes. Expected around 18:28 UTC on Friday 2027-01-01 (section 14.4). |
+
+v1.2.2 carries the `v1.1.0-quantum-vault` upgrade handler and all three
+hardening stages (507600, H4 = 615,000 and H5 = 739,000). Below 739000,
+v1.2.2 produces the same results as v1.2.1; below 615000, v1.2.1 produces
+the same results as v1.2.0; below 507600, v1.2.0 produces the same state
+as v1.1.0. A node that is catching up swaps straight from v1.0.3 to v1.2.2
+at height 266600.
 
 Mainnet does not publish state-sync snapshots. Syncing from genesis is
 the default (section 14.1):
 
 1. Start on **v1.0.3**. The node replays from block 1 and halts at height
    266600 with `UPGRADE "v1.1.0-quantum-vault" NEEDED`.
-2. Swap straight to **v1.2.0** (`qom-v1.2.0-hardening-v3.1`) and start
-   again.
-3. The same v1.2.0 binary crosses height 507600. That height needs no
-   second swap and no halt.
+2. Swap straight to **v1.2.2** (`qom-v1.2.2`) and start again.
+3. The same v1.2.2 binary crosses heights 507600, 615000 (H4) and 739000
+   (H5). None of those heights needs another swap or causes a halt.
 
 A snapshot taken at or after height 266600, including one taken after
-507600, starts on **v1.2.0** directly.
+507600, 615000 or 739000, starts on **v1.2.2** directly.
 
-Do not start v1.2.0 or v1.1.0 from genesis. Both carry the
-`v1.1.0-quantum-vault` handler, so both stop with
+Do not start v1.2.2, v1.2.1, v1.2.0 or v1.1.0 from genesis. All of them
+carry the `v1.1.0-quantum-vault` handler, so they stop with
 `BINARY UPDATED BEFORE TRIGGER` while replaying the blocks before height
 266600.
 
 ### 3.1 Toolchain for v1.0.3 and v1.1.0
 
 This environment reproduces the v1.0.3 SHA-256, and the historical v1.1.0
-SHA-256 in section 3.5. It does not reproduce v1.2.0. Get the current
-release in section 3.2.
+SHA-256 in section 3.5. It does not reproduce v1.2.0 or v1.2.2. Get the current
+release in section 3.2, which uses Go 1.27.5.
 
 The v1.0.3 and v1.1.0 SHA-256 values can only be reproduced on Debian 13
 (x86_64) with `gcc-14` 14.2.0-19, `binutils` 2.44-3 and `libc6-dev`
@@ -267,36 +281,41 @@ writable first: `chmod -R u+w /var/tmp/qom-gomodcache && rm -rf /var/tmp/qom-gom
 The build needs several GB of temporary space. If `/tmp` is a small tmpfs,
 run `export TMPDIR=$HOME/tmp && mkdir -p $TMPDIR` first.
 
-### 3.2 Get v1.2.0 (current release)
+<a id="32-get-v120-current-release"></a>
 
-v1.2.0 is tag `qom-v1.2.0-hardening-v3.1`. Either download the prebuilt
-release asset (section 3.2.1) or reproduce it from that tag (section 3.2.2).
-Both must hash to:
+### 3.2 Get v1.2.2 (current release)
+
+v1.2.2 is tag `qom-v1.2.2`. Download the prebuilt release asset
+(section 3.2.1). Its SHA-256 must be:
 
 ```text
-7f513464c9a74be6d5de285b2560b2e1c91e34009d51248d03df1a0062b37969
+fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b
 ```
 
 | Item | Value |
 | --- | --- |
 | Chain ID | `qom_33303-1` |
-| Tag | `qom-v1.2.0-hardening-v3.1` |
-| Tag object | `e2ce0882807194aab5759e381e52335e2b434054` |
-| Commit | `1d1fdf1ac0c4cf0e247e3049cf462b1db8339bcc` (parent `3db02f2b`, tag `qom-v1.1.0`) |
-| Tree | `60ba9a06fbd2769ac1749cd4e39b7f1e818202fe` |
-| Prebuilt asset | `evmd-v1.2.0-hardening-v3-linux-amd64` |
-| Activation block | 507600 |
+| Tag | `qom-v1.2.2` |
+| Tag object | `3d59790e23cb637fb4edd1eba08b5876dac8a222` |
+| Commit | `9e7b65e4624c954453088dc41c1461f0b5f5266a` (based on `qom-v1.2.1`, `e584e1c6`) |
+| Tree | `f19e7718c27268532b2982b5a3534d6b5389c51b` |
+| Prebuilt asset | `evmd-v1.2.2-linux-amd64` |
+| Toolchain | Go 1.27.5 |
+| Activation block | **H5 = 739,000** |
+
+This binary replaces the earlier `qom-v1.2.2` build (commit
+`6a8519dcc955a6568d4583c7854f1438281880aa`, SHA-256
+`9d1fbc639ef8d836f4dd5e0eb18f0a388afa6dfebd5d17df434b59c56d017c2a`). If you
+installed that earlier build, download the replacement and swap to it
+before block 739000.
 
 The binary needs glibc 2.38 or newer at runtime (section 2). Do not
-`strip` it, do not pass `-ldflags`, and do not build it on the host. A
-test build on stock Ubuntu 24.04 (gcc 13.3.0, glibc 2.39), with the same
-Go version, flags and `GOMODCACHE`, produced a different SHA-256
-(`adc6c8ae…`). The source was the same; only the C toolchain differed.
-A binary built with a devnet activation-height override refuses to start
-on `qom_33303-1`.
+`strip` it. It refuses to start on `qom_33303-1` if H5 is unset, if a
+devnet activation-height override is present, or if H5 is not above H4.
 
-Do not run `scripts/prepare-evmd-build.sh` for v1.2.0. As with v1.1.0, the
-patched CometBFT and Cosmos SDK are already in `third_party/`.
+Do not run `scripts/prepare-evmd-build.sh` for v1.2.2. As with v1.1.0,
+v1.2.0 and v1.2.1, the patched CometBFT and Cosmos SDK are already in
+`third_party/`.
 
 #### 3.2.1 Prebuilt binary
 
@@ -304,16 +323,79 @@ Download the asset and `SHA256SUMS` from the GitHub release. `qom` shell:
 
 ```bash
 mkdir -p ~/qom-build && cd ~/qom-build
-curl -fsSLO https://github.com/qom-chain/qom/releases/download/qom-v1.2.0-hardening-v3.1/evmd-v1.2.0-hardening-v3-linux-amd64
-curl -fsSLO https://github.com/qom-chain/qom/releases/download/qom-v1.2.0-hardening-v3.1/SHA256SUMS
+curl -fsSLO https://github.com/qom-chain/qom/releases/download/qom-v1.2.2/evmd-v1.2.2-linux-amd64
+curl -fsSLO https://github.com/qom-chain/qom/releases/download/qom-v1.2.2/SHA256SUMS
+echo "fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b  evmd-v1.2.2-linux-amd64" | sha256sum -c -
 sha256sum -c SHA256SUMS
+chmod +x evmd-v1.2.2-linux-amd64
+./evmd-v1.2.2-linux-amd64 version --long | grep -E '^(version|commit|go):'
+# version: v1.2.2
+# commit: 9e7b65e4624c954453088dc41c1461f0b5f5266a
+# go: go version go1.27.5 linux/amd64
 ```
 
-`sha256sum -c` must print `evmd-v1.2.0-hardening-v3-linux-amd64: OK`. The
-sum file lists `7f513464c9a74be6d5de285b2560b2e1c91e34009d51248d03df1a0062b37969`.
-Install that file as in section 3.4.
+Both checksum checks must print `evmd-v1.2.2-linux-amd64: OK`. The sum
+file lists `fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b`. If the
+SHA-256 differs, do not install that binary. Install the verified file as
+in section 3.4.
 
 #### 3.2.2 Reproducible build
+
+**Current release: v1.2.2.** The published v1.2.2 binary was built with
+**Go 1.27.5** (linux/amd64), `-trimpath`, `CGO_ENABLED=1` and
+`GOAMD64=v1`, with version-control metadata from the release commit
+`9e7b65e4624c954453088dc41c1461f0b5f5266a`. The v1.2.2 release
+notes do not publish a reproducible container recipe; validators should
+install the verified prebuilt asset from section 3.2.1.
+
+To work with the current source using the same toolchain, install
+Go 1.27.5 separately from the Go 1.26.11 installation in `/usr/local/go`
+that section 3.1 uses for v1.0.3 and v1.1.0. The archive SHA-256 below is
+the one published by <https://go.dev/dl/> for
+`go1.27.5.linux-amd64.tar.gz`. Admin shell:
+
+```bash
+cd /tmp
+curl -fsSLO https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  go1.27.5.linux-amd64.tar.gz" | sha256sum -c - \
+  && sudo mkdir -p /usr/local/go1.27.5 \
+  && sudo tar -C /usr/local/go1.27.5 --strip-components=1 -xzf go1.27.5.linux-amd64.tar.gz
+```
+
+`qom` shell:
+
+```bash
+mkdir -p ~/qom-build && cd ~/qom-build
+git clone --branch qom-v1.2.2 https://github.com/qom-chain/qom.git qom-v1.2.2
+cd qom-v1.2.2
+git rev-parse HEAD
+# 9e7b65e4624c954453088dc41c1461f0b5f5266a
+git status --porcelain
+# must print nothing
+(
+  cd evmd
+  export PATH=/usr/local/go1.27.5/bin:$PATH
+  export GOTOOLCHAIN=local CGO_ENABLED=1 GOAMD64=v1 GOOS=linux GOARCH=amd64 GOFLAGS=
+  go version
+  # go version go1.27.5 linux/amd64
+  go build -trimpath -buildvcs=true -o build/evmd ./cmd/evmd
+  sha256sum build/evmd
+)
+```
+
+A local build is not guaranteed to match the published SHA-256. If it
+differs from `fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b`, use the
+prebuilt asset from section 3.2.1.
+
+**Historical release: v1.2.0.** The rest of this section is the
+reproducible build recipe for v1.2.0 only
+(`qom-v1.2.0-hardening-v3.1`, Go 1.27.3). It does not build v1.2.2, and a
+new node does not need it. Do not `strip` the v1.2.0 binary, do not pass
+`-ldflags`, and do not build it on the host if you need its published
+hash. A test build of v1.2.0 on stock Ubuntu 24.04 (gcc 13.3.0,
+glibc 2.39), with the same Go version, flags and `GOMODCACHE`, produced a
+different SHA-256 (`adc6c8ae…`). The source was the same; only the C
+toolchain differed.
 
 The hash depends on the whole build environment. Follow this recipe
 exactly:
@@ -417,16 +499,18 @@ such as `/tmp` missing, add `--storage-driver vfs`.
    # 7f513464c9a74be6d5de285b2560b2e1c91e34009d51248d03df1a0062b37969  evmd/evmd
    ```
 
-If the SHA-256 differs, do not install that binary. Use the prebuilt
-asset in section 3.2.1. Keep the `dpkg-query` line, `go version`, the
+If the SHA-256 differs, do not install that binary. You can compare it
+with the historical `evmd-v1.2.0-hardening-v3-linux-amd64` asset from
+[release qom-v1.2.0-hardening-v3.1](https://github.com/qom-chain/qom/releases/tag/qom-v1.2.0-hardening-v3.1).
+Keep the `dpkg-query` line, `go version`, the
 image digest and the hash you got if you need to compare the build with
 the recipe.
 
 ### 3.3 Build v1.0.3 (from genesis until height 266600)
 
 A node syncing from genesis runs this binary until it halts at height
-266600, then swaps to v1.2.0 (section 14.1). That swap does not use
-v1.1.0. Use the environment from section 3.1. `qom` shell:
+266600, then swaps to v1.2.2 (section 14.1). That swap does not use
+v1.1.0, v1.2.0 or v1.2.1. Use the environment from section 3.1. `qom` shell:
 
 ```bash
 mkdir -p ~/qom-build && cd ~/qom-build
@@ -464,12 +548,13 @@ The SHA-256 must be `dc9ecf84ffe647582fb0faf0c012144860cfd3e5e719fdd70fe89f1cecd
 ### 3.4 Install the binary
 
 Which file you install depends on how the node will sync (section 14.1).
-Admin shell. `evmd version` prints an empty version string for these
-releases. Use the SHA-256 to identify the binary.
+Admin shell. `evmd version` prints an empty version string for v1.0.3,
+v1.1.0 and v1.2.0. The v1.2.2 prebuilt binary reports its version and
+commit. Use the SHA-256 to identify any binary.
 
 **From genesis (the default).** Install v1.0.3 as `/usr/local/bin/evmd`
 and leave it there until the node halts at height 266600. Then swap in
-v1.2.0. Have the v1.2.0 binary installed beside it before the halt, so
+v1.2.2. Have the v1.2.2 binary installed beside it before the halt, so
 the swap is a copy:
 
 ```bash
@@ -477,38 +562,40 @@ sudo install -m 0755 /home/qom/qom-build/qom/evmd/build/evmd /usr/local/bin/evmd
 sudo cp /usr/local/bin/evmd /usr/local/bin/evmd-v1.0.3
 sha256sum /usr/local/bin/evmd
 # dc9ecf84ffe647582fb0faf0c012144860cfd3e5e719fdd70fe89f1cecdf4dae
-sudo install -m 0755 /home/qom/qom-build/qom-v1.2.0/evmd/evmd /usr/local/bin/evmd-v1.2.0
-# prebuilt asset instead of the line above:
-# sudo install -m 0755 /home/qom/qom-build/evmd-v1.2.0-hardening-v3-linux-amd64 /usr/local/bin/evmd-v1.2.0
-sha256sum /usr/local/bin/evmd-v1.2.0
-# 7f513464c9a74be6d5de285b2560b2e1c91e34009d51248d03df1a0062b37969
+sudo install -m 0755 /home/qom/qom-build/evmd-v1.2.2-linux-amd64 /usr/local/bin/evmd-v1.2.2
+sha256sum /usr/local/bin/evmd-v1.2.2
+# fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b
 /usr/local/bin/evmd version --long | grep -E '^(cosmos_sdk_version|go):'
 # cosmos_sdk_version: v0.54.5
 # go: go version go1.26.11 linux/amd64
 ```
 
-**From a snapshot at or after height 266600, including after 507600.**
-Install v1.2.0 as `/usr/local/bin/evmd` and start on it. There is no
+**From a snapshot at or after height 266600, including after 507600,
+615000 or 739000.**
+Install v1.2.2 as `/usr/local/bin/evmd` and start on it. There is no
 v1.0.3 phase and no halt at 266600.
 
 ```bash
-sudo install -m 0755 /home/qom/qom-build/qom-v1.2.0/evmd/evmd /usr/local/bin/evmd
+sudo install -m 0755 /home/qom/qom-build/evmd-v1.2.2-linux-amd64 /usr/local/bin/evmd
 sha256sum /usr/local/bin/evmd
-# 7f513464c9a74be6d5de285b2560b2e1c91e34009d51248d03df1a0062b37969
-evmd version --long | grep -E '^(cosmos_sdk_version|go):'
+# fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b
+evmd version --long | grep -E '^(version|commit|cosmos_sdk_version|go):'
+# version: v1.2.2
+# commit: 9e7b65e4624c954453088dc41c1461f0b5f5266a
 # cosmos_sdk_version: v0.54.5
-# go: go version go1.27.3 linux/amd64
+# go: go version go1.27.5 linux/amd64
 ```
 
-The v1.2.0 binary needs glibc 2.38 or newer (section 2).
+The v1.2.2 binary needs glibc 2.38 or newer (section 2).
 
 ### 3.5 Build v1.1.0 (historical)
 
 v1.1.0 is the binary operators ran from height 266600 until they swapped
 to v1.2.0. A new node does not build it and does not run it. At or after
 height 507600 it stops with an app-hash mismatch (section 14.2). The
-recipe is kept so an operator can still check a backup copy, or roll
-back to it before block 507600.
+recipe is kept so an operator can still check a backup copy. Rolling back
+to it was safe only before block 507600; a node that has crossed that
+height must not go back to v1.1.0.
 
 Run these commands in the same `qom` shell where you set the section 3.1
 environment (all of its `export` lines, including
@@ -601,18 +688,23 @@ Notes:
   round above 0.
 - **Activation heights.** Protocol rule changes switch on at fixed block
   heights. v1.0.3 has three built-in heights: 33000, 34000 and 40000.
-  v1.1.0 and v1.2.0 also carry the upgrade handler for plan
+  v1.1.0 and all v1.2.x releases also carry the upgrade handler for plan
   `v1.1.0-quantum-vault`, which ran at height 266600 (section 14.1).
-  v1.2.0 switches its consensus fixes on at height 507600, with no halt
-  (section 14.2). Below 507600, v1.2.0 produces the same state as v1.1.0.
+  v1.2.0 switches its consensus fixes on at height 507600 (section 14.2),
+  v1.2.1 adds H4 = 615,000 (section 14.3), and v1.2.2 adds H5 = 739,000
+  (section 14.4). None of those three heights halts the chain. v1.2.2
+  carries all of them.
   On chain
   `qom_33303-1`, the node refuses to start if a binary's built-in heights
   differ from the release values. Never build a mainnet binary with `-X`
-  linker overrides.
-- **Same state machine everywhere.** Every validator must run the same
-  release for the current height. A node on the wrong release computes a
-  different state and stops with an app hash error. From block 507600
-  that release is v1.2.0.
+  linker overrides that change activation heights.
+- **Same state machine everywhere.** Every validator must run a
+  release that supports the current height. The current release is
+  v1.2.2. A node on the wrong release computes a
+  different state and stops with an app hash error. v1.1.0 cannot process
+  blocks from 507600, v1.2.0 cannot process blocks from 615000, and
+  v1.2.1 cannot process blocks from 739000. Install v1.2.2 before
+  block 739000.
 
 ## 4. Initialize and configure the node
 
@@ -683,15 +775,17 @@ Notes on the other defaults:
   `app.toml`.
 - Mainnet nodes do not publish state-sync snapshots, so a new node syncs
   from genesis. That takes minutes at the current chain size.
-- The current release is `qom-v1.2.0-hardening-v3.1`. A new node still
+- The current release is `qom-v1.2.2`. A new node still
   replays from block 1 on `qom-v1.0.3`, which covers the activation heights
   33000, 34000 and 40000. You do not need v1.0.0 or v1.0.1: they stop at
-  block 40000. You do not need to run v1.1.0 at all.
+  block 40000. You do not need to run v1.1.0, v1.2.0 or v1.2.1 at all.
 - The `v1.1.0-quantum-vault` upgrade ran at height 266600 on 2026-12-03 at
-  21:00 UTC. A new node halts there on v1.0.3 and continues on v1.2.0.
-  Crossing height 507600 needs no second swap and no halt. See "Syncing
+  21:00 UTC. A new node halts there on v1.0.3 and continues on v1.2.2.
+  Crossing heights 507600, 615000 (H4) and 739000 (H5) needs no second
+  swap and causes no halt. See "Syncing
   from genesis" in section 14.1. A snapshot taken at or after height
-  266600, including after 507600, starts on v1.2.0 directly.
+  266600, including after 507600, 615000 or 739000, starts on v1.2.2
+  directly.
 
 ## 5. Run the node with systemd
 
@@ -745,16 +839,20 @@ INF pqauth hardening v2 activation height height=33000 module=server
 INF loaded hybrid validator consensus_key=ed25519 mldsa_key=/home/qom/.qom/config/mldsa_priv_validator_key.json module=server
 ```
 
-A genesis sync prints those lines from v1.0.3. After the swap to v1.2.0
+A genesis sync prints those lines from v1.0.3. After the swap to v1.2.2
 (section 14.1), the same lines are there, plus:
 
 ```text
 INF hardening v3 / GHSA-qcm4 activation height (H3) height=507600 qcm4_height=507600 devnet_override=false module=server
+INF hardening v4 activation height (H4) height=615000 devnet_override=false module=server
+INF hardening v5 activation height (H5) height=739000 devnet_override=false module=server
 ```
 
-`height=507600` is the release value on `qom_33303-1`. A binary that
-would log any other H3 height is not the release binary; the node refuses
-to start on this chain when the built-in height differs.
+`height=507600`, `height=615000` and `height=739000` are the release values
+on `qom_33303-1`. Historical binaries log only the stages they carry
+(v1.2.0: H3; v1.2.1: H3 and H4). A binary that would log any other height
+is not the release binary; the node refuses to start on this chain when
+a built-in height differs or a devnet override is present.
 
 One `ERR failed to initialize rechecker context ... module=RecheckMempool`
 line can appear at startup, before the first block is processed. It is
@@ -771,9 +869,10 @@ evmd status --home "$QOM_HOME" | jq '.sync_info | {latest_block_height, catching
 ```
 
 A sync from genesis runs on v1.0.3 until height 266600, halts once with
-`UPGRADE "v1.1.0-quantum-vault" NEEDED`, and continues on v1.2.0
-(section 14.1). It does not halt at height 507600. A node restored from
-a snapshot taken at or after height 266600 is already on v1.2.0 and does
+`UPGRADE "v1.1.0-quantum-vault" NEEDED`, and continues on v1.2.2
+(section 14.1). It does not halt at height 507600, 615000 (H4) or 739000
+(H5). A node restored from
+a snapshot taken at or after height 266600 starts on v1.2.2 and does
 not halt at 266600 either.
 
 Wait until `catching_up` is `false` and `latest_block_height` matches the
@@ -976,8 +1075,8 @@ double-sign. The penalty is a 5% slash and a permanent ban (tombstoning).
 1. Build and verify the binaries on the new server (section 3), then
    initialize and sync it as a full node (sections 4 to 6) with the new
    node's own keys. A sync from genesis starts on v1.0.3 and swaps to
-   v1.2.0 at height 266600 (section 14.1). Data copied from a node that
-   is already at or past height 266600 starts on v1.2.0.
+   v1.2.2 at height 266600 (section 14.1). Data copied from a node that
+   is already at or past height 266600 starts on v1.2.2.
 2. On the old server: `sudo systemctl stop qom && sudo systemctl disable qom`.
    Confirm it is stopped (`pgrep -af "evmd start"` prints nothing), and
    make sure it cannot restart, for example by powering it off.
@@ -1271,7 +1370,9 @@ an EVM window is open.
 Before you register, know the costs:
 
 - **Registration is permanent.** It can be rotated to a new ML-DSA-87 key
-  (`rotate-mldsa-key`), but not removed.
+  (`rotate-mldsa-key`), but not removed. From block 615000 (H4), rotation
+  signatures use the v2 payload, which binds the current rotation epoch.
+  First-time registration is unchanged. See section 14.3.
 - **Lose the account ML-DSA-87 key file and the account is frozen.** No
   Cosmos transaction from it can be signed again, and no EVM window can be
   opened, so its funds, its self-delegation, and its validator settings
@@ -1441,32 +1542,40 @@ and, for rule changes, an activation height. Every validator must install
 the new release **before** its activation height. A node still on the old
 release when the new rules activate stops with an app hash error.
 
-The current release is v1.2.0. Operators already on v1.1.0 follow section
-14.2. A node that is still catching up from genesis follows section 14.1
-and lands on v1.2.0 at height 266600.
+The current release is v1.2.2. Operators already on v1.2.1, v1.2.0 or the
+earlier v1.2.2 build follow section 14.4 and swap directly to v1.2.2
+before block 739000. A node that is still catching up from genesis
+follows section 14.1 and lands on v1.2.2 at height 266600. Sections 14.2
+and 14.3 record the earlier binary swaps.
 
 1. In the `qom` shell, get the new binary as in section 3 and check its
-   SHA-256 against the release notes. For v1.2.0 that is section 3.2, and
-   the file is either the prebuilt asset or `evmd/evmd` from the
-   reproducible build (not `evmd/build/evmd`, and not stripped).
+   SHA-256 against the release notes. For v1.2.2 that is section 3.2.1,
+   and the file is the prebuilt asset `evmd-v1.2.2-linux-amd64` (not
+   stripped).
 2. In the admin shell, back up the running binary:
-   `sudo cp /usr/local/bin/evmd /usr/local/bin/evmd.$(date +%Y%m%d-%H%M%S)`.
+   `sudo cp /usr/local/bin/evmd /usr/local/bin/evmd.$(date -u +%Y%m%d-%H%M%S)UTC`.
 3. In the admin shell, swap and restart, keeping downtime short. The
-   v1.2.0 paths:
+   v1.2.2 path:
 
    ```bash
    sudo systemctl stop qom
-   sudo install -m 0755 /home/qom/qom-build/qom-v1.2.0/evmd/evmd /usr/local/bin/evmd
-   # prebuilt: sudo install -m 0755 /home/qom/qom-build/evmd-v1.2.0-hardening-v3-linux-amd64 /usr/local/bin/evmd
+   sudo install -m 0755 /home/qom/qom-build/evmd-v1.2.2-linux-amd64 /usr/local/bin/evmd
    sha256sum /usr/local/bin/evmd
+   # fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b
    sudo systemctl start qom
    ```
 
 4. Check the startup lines (section 5), then `catching_up: false` and your
    signing record (section 10).
 
-Before block 507600, v1.2.0 can be replaced with the backed-up v1.1.0
-binary (section 14.2). At or after block 507600, do not roll back. The
+| Upgrade | Rollback is safe | Do not roll back |
+| --- | --- | --- |
+| v1.1.0 to v1.2.0 (historical, section 14.2) | Before block 507600 | At or after block 507600 |
+| v1.2.0 to v1.2.1 (historical, section 14.3) | Before block 615000 | At or after block 615000 |
+| v1.2.1 to v1.2.2 (section 14.4) | Before block 739000, to v1.2.1 | At or after block 739000 |
+
+Never restore an older copy of validator signing state when rolling back
+(section 7.7). The
 `--unsafe-skip-upgrades` flag in section 14.1 applies only to an
 announced decision to abandon the already-completed
 `v1.1.0-quantum-vault` upgrade.
@@ -1482,10 +1591,10 @@ EVM precompiles. It adds no store and no validator setting.
 
 **Status:** done. Proposal 5 passed on 2026-12-01 and the upgrade ran at
 height 266600 on 2026-12-03 at 21:00 UTC. Operators swapped to v1.1.0 at
-that height. The current release is v1.2.0 (section 14.2). A node joining
-now does not install v1.1.0. It follows "Syncing from genesis" or
-"Starting from a snapshot" below and runs v1.2.0 from height 266600 on,
-including across height 507600.
+that height. The current release is v1.2.2 (section 14.4). A node joining
+now does not install v1.1.0, v1.2.0 or v1.2.1. It follows "Syncing from genesis" or
+"Starting from a snapshot" below and runs v1.2.2 from height 266600 on,
+including across heights 507600, 615000 (H4) and 739000 (H5).
 
 The "Before the height", "At the height" and historical Cosmovisor steps
 are what operators did on 2026-12-03. They install v1.1.0. Do not follow
@@ -1507,14 +1616,15 @@ them for a node you are starting now.
 
    The first must be `dc9ecf84…4dae`, the second `b9b74065…5779`.
 3. If v1.1.0 is started before the upgrade height, it refuses to run with
-   `BINARY UPDATED BEFORE TRIGGER`. Put v1.0.3 back and start it. v1.2.0
+   `BINARY UPDATED BEFORE TRIGGER`. Put v1.0.3 back and start it. v1.2.2,
+   like v1.2.1 and v1.2.0,
    does the same if it is started from genesis before height 266600,
    because it carries the same upgrade handler.
 
 **At the height (2026-12-03, historical)**
 
 Manual swap with the systemd service from section 5. This installed
-v1.1.0. A node joining now installs v1.2.0 instead; see "Syncing from
+v1.1.0. A node joining now installs v1.2.2 instead; see "Syncing from
 genesis" below.
 
 Admin shell:
@@ -1546,9 +1656,9 @@ sha256sum "$DAEMON_HOME/cosmovisor/upgrades/v1.1.0-quantum-vault/bin/evmd"
 # DAEMON_ALLOW_DOWNLOAD_BINARIES=false
 ```
 
-A node syncing from genesis now puts **v1.2.0** in that directory, not
-v1.1.0. See "Syncing from genesis" below. There is no second upgrade
-directory for block 507600.
+A node syncing from genesis now puts **v1.2.2** in that directory, not
+v1.1.0. See "Syncing from genesis" below. There is no additional upgrade
+directory for block 507600, 615000 or 739000.
 
 **Check (after the 2026-12-03 swap to v1.1.0)**
 
@@ -1567,85 +1677,101 @@ resumed once more than two thirds of the voting power ran v1.1.0.
 
 Mainnet publishes no state-sync snapshots (section 4), so a new node, or
 a node restored from a backup taken before height 266600, replays the
-chain from genesis. Build v1.0.3 (section 3.3) and get v1.2.0 (section
-3.2). Check both SHA-256 values. Do not build or install v1.1.0 for this
-path. v1.2.0 carries the `v1.1.0-quantum-vault` upgrade handler and
-produces the same state as v1.1.0 below height 507600, so the halt at
+chain from genesis. Build v1.0.3 (section 3.3) and get v1.2.2 (section
+3.2). Check both SHA-256 values. Do not build or install v1.1.0, v1.2.0 or
+v1.2.1 for this
+path. v1.2.2 carries the `v1.1.0-quantum-vault` upgrade handler and the
+consensus rules for 507600, H4 = 615,000 and H5 = 739,000, and replays
+historical blocks unchanged, so the halt at
 266600 is the only swap.
 
-1. Install v1.0.3 as `/usr/local/bin/evmd`, and install v1.2.0 beside it
-   as `/usr/local/bin/evmd-v1.2.0` (section 3.4). Start the node (section
+1. Install v1.0.3 as `/usr/local/bin/evmd`, and install v1.2.2 beside it
+   as `/usr/local/bin/evmd-v1.2.2` (section 3.4). Start the node (section
    5). It replays from block 1 and halts at height 266600 with
    `UPGRADE "v1.1.0-quantum-vault" NEEDED at height: 266600`.
-2. Swap straight to v1.2.0. Admin shell:
+2. Swap straight to v1.2.2. Admin shell:
 
    ```bash
    QOM_HOME=/home/qom/.qom
    sudo systemctl stop qom
-   sudo -u qom cp -a "$QOM_HOME/data" "/home/qom/qom-data-backup-before-v1.2.0"
-   sudo install -m 0755 /usr/local/bin/evmd-v1.2.0 /usr/local/bin/evmd
+   sudo -u qom cp -a "$QOM_HOME/data" "/home/qom/qom-data-backup-before-v1.2.2"
+   sudo install -m 0755 /usr/local/bin/evmd-v1.2.2 /usr/local/bin/evmd
    sha256sum /usr/local/bin/evmd
-   # 7f513464c9a74be6d5de285b2560b2e1c91e34009d51248d03df1a0062b37969
+   # fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b
    sudo systemctl start qom
-   sudo journalctl -u qom -o cat | grep -E 'applying upgrade|activated pqauth precompile|hardening v3'
+   sudo journalctl -u qom -o cat | grep -E 'applying upgrade|activated pqauth precompile|hardening v[345]'
    ```
 
    The log shows the pqauth precompile activation from the
    `v1.1.0-quantum-vault` handler (`activated pqauth precompile`, address
-   `0x0000000000000000000000000000000000000402`) and the hardening v3 line
-   `height=507600` from section 5. The node then continues from height
+   `0x0000000000000000000000000000000000000402`) and the hardening v3, v4
+   and v5 lines (`height=507600`, `height=615000`, `height=739000`) from
+   section 5. The node then continues from height
    266600.
-3. Leave v1.2.0 in place. Height 507600 needs no second swap and no halt.
-   In that block the binary applies the consensus fixes, including a
-   one-time feegrant index backfill, and keeps producing blocks.
+3. Leave v1.2.2 in place. Heights 507600, 615000 and 739000 need no second
+   swap and cause no halt.
+   At 507600 the binary applies the v1.2.0 consensus fixes, including a
+   one-time feegrant index backfill. At 615000 and 739000 it applies the
+   v1.2.1 and v1.2.2 consensus fixes, and keeps producing blocks.
 
 Never run two `evmd` processes with the same keys (section 7.7). The data
 backup needs free disk space of about the size of `data/`.
 
-Do not start v1.2.0 or v1.1.0 from genesis. While either binary replays
+Do not start v1.2.2, v1.2.1, v1.2.0 or v1.1.0 from genesis. While any of
+these binaries replays
 the blocks between the passing of the proposal and height 266600, it
 stops with `BINARY UPDATED BEFORE TRIGGER`.
 
 **With Cosmovisor, syncing from genesis now**
 
 `genesis/bin` holds v1.0.3. `upgrades/v1.1.0-quantum-vault/bin` holds
-v1.2.0. Keep automatic downloads off. There is no upgrade-name directory
-for block 507600, because that height is not a governance upgrade and the
+v1.2.2. Keep automatic downloads off. There is no upgrade-name directory
+for block 507600, 615000 or 739000, because those heights are not
+governance upgrades and the
 chain does not halt there. Cosmovisor switches once, at height 266600,
-and the v1.2.0 binary that is then current keeps running through 507600.
+and the v1.2.2 binary that is then current keeps running through 507600,
+615000 and 739000.
 
 ```bash
 mkdir -p "$DAEMON_HOME/cosmovisor/genesis/bin"
 mkdir -p "$DAEMON_HOME/cosmovisor/upgrades/v1.1.0-quantum-vault/bin"
 install -m 0755 /usr/local/bin/evmd-v1.0.3 "$DAEMON_HOME/cosmovisor/genesis/bin/evmd"
-install -m 0755 /usr/local/bin/evmd-v1.2.0 "$DAEMON_HOME/cosmovisor/upgrades/v1.1.0-quantum-vault/bin/evmd"
+install -m 0755 /usr/local/bin/evmd-v1.2.2 "$DAEMON_HOME/cosmovisor/upgrades/v1.1.0-quantum-vault/bin/evmd"
 sha256sum "$DAEMON_HOME/cosmovisor/genesis/bin/evmd"
 # dc9ecf84ffe647582fb0faf0c012144860cfd3e5e719fdd70fe89f1cecdf4dae
 sha256sum "$DAEMON_HOME/cosmovisor/upgrades/v1.1.0-quantum-vault/bin/evmd"
-# 7f513464c9a74be6d5de285b2560b2e1c91e34009d51248d03df1a0062b37969
+# fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b
 # DAEMON_ALLOW_DOWNLOAD_BINARIES=false
 ```
 
 **Starting from a snapshot**
 
 A snapshot taken at or after height 266600, including one taken after
-507600, starts on v1.2.0 directly. Install that binary (section 3.4),
+507600, 615000 or 739000, starts on v1.2.2 directly. Install that binary
+(section 3.4),
 restore the snapshot into `$QOM_HOME`, and start. There is no halt at
-266600 and no swap at 507600.
+266600 and no swap at 507600, 615000 or 739000.
 
 Mainnet does not publish state-sync snapshots. This path is for a
-snapshot you already hold. Use v1.2.0 for every snapshot at or after
+snapshot you already hold. Use v1.2.2 for every snapshot at or after
 266600. v1.0.3 cannot load one. A snapshot loaded with v1.1.0 halts at
-507600.
+507600, one loaded with v1.2.0 halts at 615000, and one loaded with
+v1.2.1 halts at 739000.
 
 **If the network agrees to abandon the upgrade**
 
 This applied only to `v1.1.0-quantum-vault`, which already ran. Only on
 an announced, coordinated decision by the validators: start v1.0.3 again
 with `--unsafe-skip-upgrades 266600`. All validators must take the same
-path. Do not do this alone. It is not a way to skip block 507600.
+path. Do not do this alone. It is not a way to skip block 507600, 615000
+or 739000.
 
 ### 14.2 Binary swap from v1.1.0 to v1.2.0 (block 507600)
+
+**Status:** historical. This section records the swap that activated
+v1.2.0 at block 507600. Do not install v1.2.0 on a current node: it cannot
+process blocks from 615000 on. Follow section 14.4 to install v1.2.2, or
+section 14.1 if the node is syncing from genesis.
 
 v1.2.0 (tag `qom-v1.2.0-hardening-v3.1`, commit
 `1d1fdf1ac0c4cf0e247e3049cf462b1db8339bcc`) is a security hardening
@@ -1673,7 +1799,10 @@ and chain parameters stay as they are. `0x0400` (bech32) and `0x0402`
 | Expected activation | about 15:00 UTC on Friday 2026-12-18. If blocks run faster, as early as about 11:00 UTC. |
 | Swap | Thursday 2026-12-17 (UTC). Hard deadline: before about 10:00 UTC on Friday 2026-12-18, so a faster block time still leaves a margin. |
 
-**Get the binary** as in section 3.2 and check the SHA-256. The runtime
+**Get the binary** (historical): reproduce it as in the historical part
+of section 3.2.2, or download `evmd-v1.2.0-hardening-v3-linux-amd64` from
+[release qom-v1.2.0-hardening-v3.1](https://github.com/qom-chain/qom/releases/tag/qom-v1.2.0-hardening-v3.1),
+and check the SHA-256. The runtime
 needs glibc 2.38 or newer (section 2).
 
 **Swap one validator at a time.** Wait until each node is signing again
@@ -1716,13 +1845,14 @@ Also confirm the startup line `height=507600` from section 5.
   Do not add an `upgrades/<name>/bin` directory for this release and wait
   for a halt. There is no governance upgrade, the chain does not halt at
   507600, and Cosmovisor will not switch by itself. A node that synced
-  from genesis with the layout in section 14.1 is already running v1.2.0
-  after height 266600 and does not swap again.
+  from genesis with v1.2.0 at that time was already running v1.2.0
+  after height 266600 and did not swap again for this upgrade. A node
+  syncing now uses v1.2.2.
 
 **Deadline.** Every node must run v1.2.0 before block 507600. Target:
 Thursday 2026-12-17 (UTC). Hard deadline: before about 10:00 UTC on
 Friday 2026-12-18. A node still on v1.1.0 at block 507600 stops there
-with an app-hash mismatch. Once it has the v1.2.0 binary it can resume.
+with an app-hash mismatch. Install the current v1.2.2 binary (section 14.4) to resume.
 If validators with more than one third of voting power are still on
 v1.1.0, the chain stalls at 507600 until they upgrade.
 
@@ -1751,18 +1881,162 @@ v1.1.0, the chain stalls at 507600 until they upgrade.
   transactions, UniV2-style swaps and ordinary Cosmos transactions were
   tested working before and after the activation block.
 
+### 14.3 Binary swap to v1.2.1 (H4 = 615,000)
+
+**Status:** historical. v1.2.1 (tag `qom-v1.2.1`, commit
+`e584e1c6fef150b25add1a6c895ffcbbd577f365`)
+is a security hardening release on top of v1.2.0. It was a coordinated
+binary swap, with no governance proposal, no upgrade handler and no
+change to keys, precompile set or chain parameters.
+
+| Item | Value |
+| --- | --- |
+| Tag | `qom-v1.2.1` |
+| Commit | `e584e1c6fef150b25add1a6c895ffcbbd577f365` |
+| Binary SHA-256 | `57bfc7c0cc310781e06f12da6a2f7dd6f9df9c9467e68667e8a96f6abbfc5192` |
+| Toolchain | Go 1.26.11 |
+| Activation block | **H4 = 615,000** |
+| Activation estimate published with the release | about 04:48 UTC on Friday 2026-12-25 |
+| Swap deadline | Thursday 2026-12-24 (UTC); hard deadline before 02:00 UTC on Friday 2026-12-25 |
+
+- Below block 615000, v1.2.1 produces the same results as v1.2.0. From
+  block 615000, v1.2.0 cannot process blocks and stops with an app-hash
+  mismatch. Install v1.2.2 (section 14.4) on any node that needs to resume.
+- Rolling back from v1.2.1 to v1.2.0 was safe only before block 615000.
+  Do not roll back at or after block 615000.
+- v1.2.1 itself cannot process blocks from 739000 on. A node on v1.2.1
+  must swap to v1.2.2 before block 739000.
+
+**ML-DSA key rotation from block 615000.** Rotating an account's ML-DSA
+key (`0x0402` or the pqauth module message) uses the v2 payload with
+domain `qomx-mldsa-rotate-v2`, which binds the account's current rotation
+epoch (8-byte big-endian). Read the epoch immediately before signing with
+`GET /cosmos/evm/pqauth/v1/rotation_epoch/{account}` or
+`evmd query pqauth rotation-epoch <account>`. Validator ML-DSA key
+replacement uses `qomx-mldsa-validator-replace-v2` with the epoch from
+`GET /cosmos/evm/pqauth/v1/validator_rotation_epoch/{consensus_address}`
+or `evmd query pqauth validator-rotation-epoch <consensus-address-hex>`.
+Before block 615000 the v1 payloads were verified. First-time registration
+is unchanged. v1.2.2 keeps these rotation rules.
+
+### 14.4 Binary swap to v1.2.2 (H5 = 739,000)
+
+v1.2.2 (tag `qom-v1.2.2`, commit
+`9e7b65e4624c954453088dc41c1461f0b5f5266a`) is the current release, a security hardening
+release on top of v1.2.1. It is a coordinated binary swap. There is no
+governance proposal, no upgrade handler and no halt at the activation
+block. Keys, config, data, the precompile set and chain parameters stay
+as they are. Swap directly to v1.2.2 from v1.2.1 or v1.2.0, or from the
+earlier v1.2.2 build; do not install intermediate releases first.
+
+| Item | Value |
+| --- | --- |
+| Tag | `qom-v1.2.2` |
+| Commit | `9e7b65e4624c954453088dc41c1461f0b5f5266a` |
+| Binary SHA-256 | `fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b` |
+| Toolchain | Go 1.27.5 |
+| Activation block | **H5 = 739,000** |
+| Expected activation | about 18:28 UTC on Friday 2027-01-01 |
+| Deadline | **Before block 739000.** Do not wait for the estimated time; blocks can run faster. |
+
+Below block 739000, v1.2.2 produces the same results as v1.2.1 and can be
+installed early. At block 739000 the following consensus fixes switch on:
+
+- Non-transaction precompile queries run against a snapshot that is
+  reverted when the query finishes, with shared gas metering, on both
+  CALL and STATICCALL. State-changing precompile transactions behave as
+  in v1.2.1.
+- CometBFT BFT Time ignores non-commit votes and uses a strict weighted
+  median boundary comparison.
+- EVM self-destruct accounting is reconciled with x/bank supply, so total
+  supply stays equal to the sum of balances.
+- Account and balance updates protect registered module addresses, even
+  when those accounts have not been materialized.
+
+Node-local hardening applies as soon as the node restarts on v1.2.2:
+`eth_getProof` accepts at most 256 `storageKeys` per request, JS tracer
+timeouts also cover tracer construction and setup, and mempool
+`timeout_height` checks are stricter in CheckTx and ReCheckTx.
+
+**Get the binary** as in section 3.2.1 and check the SHA-256. The runtime
+needs glibc 2.38 or newer (section 2).
+
+**Swap one validator at a time.** Wait until each node is signing again
+before the next one stops, so more than two thirds of voting power stays
+online. Keep the restart short.
+
+Admin shell. The service name from section 5 is `qom`. If your unit has
+another name, use that name in `systemctl` and `journalctl`.
+
+```bash
+sudo systemctl stop qom
+sudo cp /usr/local/bin/evmd /usr/local/bin/evmd.before-v1.2.2
+sudo install -m 0755 /home/qom/qom-build/evmd-v1.2.2-linux-amd64 /usr/local/bin/evmd
+sha256sum /usr/local/bin/evmd
+# fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b
+sudo systemctl start qom
+sudo journalctl -u qom -o cat -n 200 | grep -E 'hardening v[345]'
+```
+
+Confirm all three startup lines from section 5, including
+`hardening v5 activation height (H5)` with `height=739000` and
+`devnet_override=false`. Then check that the node is back and signing.
+`qom` shell:
+
+```bash
+export QOM_HOME=$HOME/.qom
+curl -s localhost:26657/status | jq '.result.sync_info | {latest_block_height, catching_up}'
+# catching_up must be false, and the height must keep rising
+evmd q slashing signing-info "$(evmd comet show-validator --home "$QOM_HOME")" --home "$QOM_HOME"
+```
+
+- Do not touch `priv_validator_key.json`, `priv_validator_state.json`, the
+  ML-DSA validator key, `node_key.json` or the data directory. The swap
+  replaces only the binary.
+- Never run two instances of the same validator (section 7.7).
+- **Cosmovisor.** Stop the node, back up and replace the `evmd` Cosmovisor
+  is running now (`$DAEMON_HOME/cosmovisor/current/bin/evmd`) with v1.2.2,
+  check the SHA-256, and start. Do not add an `upgrades/<name>/bin`
+  directory for H5 and wait for a halt. A node that synced from genesis
+  with the current layout in section 14.1 is already running v1.2.2 after
+  height 266600 and does not swap again.
+
+**Deadline.** Every validator, RPC, archive and explorer node must run
+the current v1.2.2 binary before block **739000**, expected around
+18:28 UTC on Friday 2027-01-01. This includes nodes running the earlier
+v1.2.2 build (commit `6a8519dcc955a6568d4583c7854f1438281880aa`).
+If a node stopped because it was running the wrong release, install the
+verified v1.2.2 binary and see section 15.
+
+**Rollback.**
+
+- Before block 739000, v1.2.2 and v1.2.1 give the same consensus results.
+  If necessary, stop the node, put the v1.2.1 binary back, and start it.
+  Install the current v1.2.2 binary again before block 739000. From block
+  615000 until block 739000, do not roll back to v1.2.0 or v1.1.0; below
+  block 266600, use v1.0.3.
+- At or after block 739000, **do not roll back** to v1.2.1 or any earlier
+  release. Any problem after activation requires a new coordinated
+  release.
+- Keep the latest `priv_validator_state.json`. Never restore an older
+  copy of validator signing state (section 7.7).
+
 ## 15. Troubleshooting
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `panic: pqauth: this binary has hardening v2 activation height ... but qom_33303-1 requires ...` (or the same for the validator key guard, the upstream fixes, or hardening v3 / H3) at start | Not the release binary (built with an override or from the wrong commit). Rebuild from the release tag (section 3). For v1.2.0 the H3 line must be height 507600 (section 5). |
-| `vote-extension round patch missing` at start | Built against stock CometBFT. For v1.0.3, run `sh scripts/prepare-evmd-build.sh` before `go build` (section 3.3). For v1.1.0 and v1.2.0, do not run the script: the patched trees are already in `third_party/`. v1.2.0 is tag `qom-v1.2.0-hardening-v3.1` (section 3.2). v1.1.0 is tag `qom-v1.1.0` (section 3.5). |
-| `undefined: state.QOMXABCIVoteExtensionRoundPatched` during the build | The same: the patched CometBFT tree is missing. For v1.0.3, run the prepare script. For v1.1.0, use a clean checkout of tag `qom-v1.1.0` with an unmodified `evmd/go.mod` (section 3.5). For v1.2.0, use a clean checkout of tag `qom-v1.2.0-hardening-v3.1` (section 3.2). |
+| `panic: pqauth: this binary has hardening v2 activation height ... but qom_33303-1 requires ...` (or the same for the validator key guard, the upstream fixes, or hardening v3 / H3), or a panic about H4 or H5 at start | Not the release binary (built with an override or from the wrong commit). Download the current release binary (section 3.2.1). For v1.2.2 the startup lines must show H3 = 507600, H4 = 615000 and H5 = 739000, with `devnet_override=false` (section 5). |
+| `vote-extension round patch missing` at start | Built against stock CometBFT. For v1.0.3, run `sh scripts/prepare-evmd-build.sh` before `go build` (section 3.3). For v1.1.0 and all v1.2.x releases, do not run the script: the patched trees are already in `third_party/`. The current release is v1.2.2, tag `qom-v1.2.2` (section 3.2). v1.1.0 is tag `qom-v1.1.0` (section 3.5). |
+| `undefined: state.QOMXABCIVoteExtensionRoundPatched` during the build | The same: the patched CometBFT tree is missing. For v1.0.3, run the prepare script. For v1.1.0, use a clean checkout of tag `qom-v1.1.0` with an unmodified `evmd/go.mod` (section 3.5). For v1.2.2, use a clean checkout of tag `qom-v1.2.2` with Go 1.27.5, or download the prebuilt binary (section 3.2). For historical v1.2.0, use tag `qom-v1.2.0-hardening-v3.1` (section 3.2.2). |
 | `ML-DSA key file ... is missing, but consensus address ... has an on-chain or genesis ML-DSA binding; refusing to auto-generate a new key` | Your validator key file is gone. Restore `config/mldsa_priv_validator_key.json` from backup (7.5), mode 0600. |
 | `ML-DSA key file ... does not match the on-chain or genesis binding` | Wrong file in place, for example from another node or a new `gen-mldsa-key`. Restore the registered file. |
-| `wrong Block.Header.AppHash` / `CONSENSUS FAILURE` | Wrong binary for this height. v1.0.3 below 266600. v1.2.0 from 266600 on, including at and after 507600. v1.1.0 only from 266600 until just before 507600; a node still on v1.1.0 at 507600 stops with an app-hash mismatch until you install v1.2.0 (section 14.2). If the node had already stored the bad state, run `evmd rollback --home "$QOM_HOME"` once with the correct binary, then start. |
-| `UPGRADE "v1.1.0-quantum-vault" NEEDED` while syncing from genesis | Expected halt at height 266600 on v1.0.3. Swap to v1.2.0 (section 14.1). Do not install v1.1.0. |
-| `BINARY UPDATED BEFORE TRIGGER` | v1.1.0 or v1.2.0 was started from genesis, before height 266600. Put v1.0.3 back until the halt, then swap to v1.2.0. |
+| `wrong Block.Header.AppHash` / `CONSENSUS FAILURE` | Wrong binary for this height. v1.0.3 below 266600. v1.2.2 from 266600 on, including at and after 507600, 615000 (H4) and 739000 (H5). Historical releases stop supporting the chain at their successors' activation heights: v1.1.0 at 507600, v1.2.0 at 615000, and v1.2.1 at 739000. From height 266600, install verified v1.2.2 (section 14.4). If the node had already stored the bad state, run `evmd rollback --home "$QOM_HOME"` once with the correct binary, then start. Do not restore an old validator signing state. |
+| `UPGRADE "v1.1.0-quantum-vault" NEEDED` while syncing from genesis | Expected halt at height 266600 on v1.0.3. Swap straight to v1.2.2 (section 14.1). Do not install v1.1.0, v1.2.0 or v1.2.1. |
+| `BINARY UPDATED BEFORE TRIGGER` | v1.1.0, v1.2.0, v1.2.1 or v1.2.2 was started from genesis, before height 266600. Put v1.0.3 back until the halt, then swap to v1.2.2. |
+| v1.2.2 checksum differs, or `evmd version --long` shows commit `6a8519dcc955a6568d4583c7854f1438281880aa` | You have the superseded build or another binary. Download the replacement from `qom-v1.2.2` and verify commit `9e7b65e4624c954453088dc41c1461f0b5f5266a`, Go 1.27.5 and SHA-256 `fd39508f139200e0bd66f36ca6e9ada56608f6ad6a5a8eee6807cec165d0f14b` (section 3.2.1). |
+| `eth_getProof` fails for a request with many storage keys | On v1.2.2, `storageKeys` is limited to 256 keys per request. Split the request into smaller ones. |
+| Mempool rejects a transaction because of `timeout_height` | On v1.2.2, CheckTx and ReCheckTx apply stricter `timeout_height` checks. Check the transaction's timeout height and submit a new transaction if it has expired. |
+| ML-DSA key rotation signature is rejected | From block 615000, use the v2 rotation payload and read the current rotation epoch immediately before signing. Below 615000, use v1. Do not reuse a rotation signature (section 14.3). |
 | Logs show rejected vote extensions from your validator | Your on-chain ML-DSA-87 key does not match the running node's file, or the node runs a different release. Check section 10 and the binary SHA-256. |
 | `insufficient fee` / `gas price ... below minimum` | Use `--gas-prices 47619047619048aqomx` or higher. |
 | `out of gas` | Raise `--gas` or the `--gas-adjustment`. The full fee is charged even when out of gas. |
