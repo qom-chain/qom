@@ -123,6 +123,9 @@ func (p Precompile) Execute(ctx sdk.Context, contract *vm.Contract, readOnly boo
 	if err != nil {
 		return nil, err
 	}
+	if !p.IsTransaction(method) {
+		ctx = cmn.QueryContext(ctx)
+	}
 
 	var bz []byte
 	switch method.Name {

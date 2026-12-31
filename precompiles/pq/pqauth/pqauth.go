@@ -97,6 +97,9 @@ func (p Precompile) Execute(ctx sdk.Context, evm *vm.EVM, contract *vm.Contract,
 	if err != nil {
 		return nil, err
 	}
+	if !p.IsTransaction(method) {
+		ctx = cmn.QueryContext(ctx)
+	}
 
 	if p.IsTransaction(method) {
 		if err := p.enforceCallPolicy(evm, contract, method); err != nil {

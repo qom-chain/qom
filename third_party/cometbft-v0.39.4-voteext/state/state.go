@@ -246,7 +246,7 @@ func (state State) MakeBlock(
 	if height == state.InitialHeight {
 		timestamp = state.LastBlockTime // genesis time
 	} else {
-		ts, err := MedianTime(lastCommit, state.LastValidators)
+		ts, err := MedianTimeForHeight(lastCommit, state.LastValidators, height)
 		if err != nil {
 			return nil, fmt.Errorf("error making block while calculating median time: %w", err)
 		}
@@ -275,12 +275,31 @@ func (state State) ValidateBlock(block *types.Block) error {
 // the votes sent by honest processes, i.e., a faulty processes can not arbitrarily increase or decrease the
 // computed value.
 func MedianTime(commit *types.Commit, validators *types.ValidatorSet) (time.Time, error) {
+	return medianTime(commit, validators, false)
+}
+
+// MedianTimeForHeight computes BFT Time for a block at blockHeight.
+// At and above QOM H5, non-BlockIDFlagCommit signatures (e.g. BlockIDFlagNil)
+// are excluded (GHSA-c32p-wcqj-j677, Tachyon) and WeightedMedianStrict uses
+// the strict totalVotingPower/2 < weight boundary (GHSA-xhmq-g59g-c4cv).
+// Below H5, legacy behavior is preserved for exact historical block validation.
+func MedianTimeForHeight(commit *types.Commit, validators *types.ValidatorSet, blockHeight int64) (time.Time, error) {
+	return medianTime(commit, validators, qomH5Active(blockHeight))
+}
+
+func medianTime(commit *types.Commit, validators *types.ValidatorSet, h5Active bool) (time.Time, error) {
 	weightedTimes := make([]*cmttime.WeightedTime, len(commit.Signatures))
 	totalVotingPower := int64(0)
 
 	for i, commitSig := range commit.Signatures {
-		if commitSig.BlockIDFlag == types.BlockIDFlagAbsent {
-			continue
+		if h5Active {
+			if commitSig.BlockIDFlag != types.BlockIDFlagCommit {
+				continue
+			}
+		} else {
+			if commitSig.BlockIDFlag == types.BlockIDFlagAbsent {
+				continue
+			}
 		}
 		_, validator := validators.GetByAddress(commitSig.ValidatorAddress)
 		// If there's no condition, TestValidateBlockCommit panics; not needed normally.
@@ -292,6 +311,9 @@ func MedianTime(commit *types.Commit, validators *types.ValidatorSet) (time.Time
 		weightedTimes[i] = cmttime.NewWeightedTime(commitSig.Timestamp, validator.VotingPower)
 	}
 
+	if h5Active {
+		return cmttime.WeightedMedianStrict(weightedTimes, totalVotingPower), nil
+	}
 	return cmttime.WeightedMedian(weightedTimes, totalVotingPower), nil
 }
 

@@ -145,6 +145,20 @@ func (p Precompile) runNativeAction(evm *vm.EVM, contract *vm.Contract, action N
 	return bz, nil
 }
 
+// QueryContext isolates non-transaction precompile queries on a discarded
+// CacheContext once H5 is active (GHSA-jm8v-28c7-5pf6). Any store writes or
+// events produced by underlying SDK query handlers (such as x/gov Tally
+// removing votes or x/distribution IncrementValidatorPeriod) stay confined to
+// the discarded cache and are never committed to the parent StateDB store,
+// while the shared GasMeter continues to charge exact deterministic gas.
+func QueryContext(ctx sdk.Context) sdk.Context {
+	if !pqauthtypes.HardeningV5Active(ctx.BlockHeight()) {
+		return ctx
+	}
+	cacheCtx, _ := ctx.CacheContext()
+	return cacheCtx
+}
+
 // SetupABI runs the initial setup required to run a transaction or a query.
 // It returns the ABI method, initial gas and calling arguments.
 func SetupABI(

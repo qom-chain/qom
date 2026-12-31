@@ -181,12 +181,10 @@ func (k *Keeper) SetBalanceWithLocked(ctx sdk.Context, addr common.Address, amou
 	cosmosAddr := sdk.AccAddress(addr.Bytes())
 
 	if pqauthtypes.UpstreamFixesActive(ctx.BlockHeight()) {
-		// Upstream fix: refuse module accounts, and refuse any balance change
-		// on blocked addresses.
-		isModule := false
-		if acct := k.accountKeeper.GetAccount(ctx, cosmosAddr); acct != nil {
-			_, isModule = acct.(sdk.ModuleAccountI)
-		}
+		// Upstream fix: refuse module accounts (including unmaterialized
+		// module addresses from H5, GHSA-m8j9-7x4m-73vw), and refuse any
+		// balance change on blocked addresses.
+		isModule := k.isModuleAddress(ctx, cosmosAddr)
 		coin := k.bankWrapper.SpendableCoin(ctx, cosmosAddr, types.GetEVMCoinDenom())
 		isBlockedChange := k.bankWrapper.BlockedAddr(cosmosAddr) && amount.ToBig().Cmp(coin.Amount.BigInt()) != 0
 		if isModule || isBlockedChange {
@@ -204,6 +202,32 @@ func (k *Keeper) SetBalanceWithLocked(ctx sdk.Context, addr common.Address, amou
 	return k.bankWrapper.SetBalance(ctx, cosmosAddr, newBalance)
 }
 
+type modulePermissionsProvider interface {
+	GetModulePermissions() map[string]authtypes.PermissionsForAddress
+}
+
+// isModuleAddress reports whether cosmosAddr is a module account — either
+// already materialized as a ModuleAccountI or (from H5, GHSA-m8j9-7x4m-73vw)
+// registered in x/auth's module permissions map even if not yet materialized.
+func (k *Keeper) isModuleAddress(ctx sdk.Context, cosmosAddr sdk.AccAddress) bool {
+	if acct := k.accountKeeper.GetAccount(ctx, cosmosAddr); acct != nil {
+		if _, ok := acct.(sdk.ModuleAccountI); ok {
+			return true
+		}
+	}
+	if !pqauthtypes.HardeningV5Active(ctx.BlockHeight()) {
+		return false
+	}
+	if provider, ok := k.accountKeeper.(modulePermissionsProvider); ok {
+		for _, perm := range provider.GetModulePermissions() {
+			if perm.GetAddress().Equals(cosmosAddr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // SetAccount updates nonce/balance/codeHash together.
 func (k *Keeper) SetAccount(ctx sdk.Context, addr common.Address, account statedb.Account) (err error) {
 	ctx, span := ctx.StartSpan(tracer, "SetAccount", trace.WithAttributes(
@@ -211,6 +235,11 @@ func (k *Keeper) SetAccount(ctx sdk.Context, addr common.Address, account stated
 		attribute.Int64("nonce", int64(account.Nonce)), //nolint:gosec // G115
 	))
 	defer func() { evmtrace.EndSpanErr(span, err) }()
+	// From H5 (GHSA-m8j9-7x4m-73vw), never materialize a BaseAccount over a
+	// registered module address or mutate an existing module account via EVM.
+	if pqauthtypes.HardeningV5Active(ctx.BlockHeight()) && k.isModuleAddress(ctx, sdk.AccAddress(addr.Bytes())) {
+		return errorsmod.Wrapf(errortypes.ErrUnauthorized, "%s is a module account", sdk.AccAddress(addr.Bytes()))
+	}
 	// update account
 	acct := k.accountKeeper.GetAccount(ctx, addr.Bytes())
 	if acct == nil {
@@ -405,8 +434,24 @@ func (k *Keeper) DeleteAccount(ctx sdk.Context, addr common.Address) error {
 	baseAccount := k.accountKeeper.GetAccount(ctx, cosmosAddr)
 	k.accountKeeper.SetAccount(ctx, authtypes.NewBaseAccount(cosmosAddr, baseAccount.GetPubKey(), baseAccount.GetAccountNumber(), baseAccount.GetSequence()))
 
-	if err := k.SetBalanceWithLocked(ctx, addr, new(uint256.Int), new(big.Int)); err != nil {
-		return err
+	if pqauthtypes.HardeningV5Active(ctx.BlockHeight()) {
+		// GHSA-r2rq-4qfm-5rqc: burn remaining EVM-denom balance through x/bank
+		// instead of UncheckedSetBalance(..., 0) so x/bank TotalSupply stays
+		// consistent with the sum of account balances after self-destruct.
+		bal := k.bankWrapper.GetBalance(ctx, cosmosAddr, types.GetEVMCoinDenom())
+		if bal.Amount.IsPositive() {
+			coins := sdk.NewCoins(bal)
+			if err := k.bankWrapper.SendCoinsFromAccountToModule(ctx, cosmosAddr, types.ModuleName, coins); err != nil {
+				return err
+			}
+			if err := k.bankWrapper.BurnCoins(ctx, types.ModuleName, coins); err != nil {
+				return err
+			}
+		}
+	} else {
+		if err := k.SetBalanceWithLocked(ctx, addr, new(uint256.Int), new(big.Int)); err != nil {
+			return err
+		}
 	}
 
 	var keys []common.Hash

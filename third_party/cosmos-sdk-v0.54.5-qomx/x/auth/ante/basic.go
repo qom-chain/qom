@@ -222,10 +222,22 @@ func (txh TxTimeoutHeightDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simul
 	}
 
 	timeoutHeight := timeoutTx.GetTimeoutHeight()
-	if timeoutHeight > 0 && uint64(ctx.BlockHeight()) > timeoutHeight {
-		return ctx, errorsmod.Wrapf(
-			sdkerrors.ErrTxTimeoutHeight, "block height: %d, timeout height: %d", ctx.BlockHeight(), timeoutHeight,
-		)
+	if timeoutHeight > 0 {
+		if uint64(ctx.BlockHeight()) > timeoutHeight {
+			return ctx, errorsmod.Wrapf(
+				sdkerrors.ErrTxTimeoutHeight, "block height: %d, timeout height: %d", ctx.BlockHeight(), timeoutHeight,
+			)
+		}
+		// QOM (GHSA-m5cv-cwvp-25hg, node-local CheckTx/ReCheckTx only):
+		// During CheckTx/ReCheckTx, ctx.BlockHeight() is the last committed
+		// height H, so the earliest block that can include this tx is H+1.
+		// Reject timeoutHeight <= H before admitting it to the mempool without
+		// altering FinalizeBlock/ProcessProposal consensus validity.
+		if (ctx.IsCheckTx() || ctx.IsReCheckTx()) && uint64(ctx.BlockHeight()) >= timeoutHeight {
+			return ctx, errorsmod.Wrapf(
+				sdkerrors.ErrTxTimeoutHeight, "block height: %d, timeout height: %d", ctx.BlockHeight(), timeoutHeight,
+			)
+		}
 	}
 
 	timeoutTimestamp := timeoutTx.GetTimeoutTimeStamp()

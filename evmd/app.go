@@ -44,6 +44,8 @@ import (
 	ibccallbackskeeper "github.com/cosmos/evm/x/ibc/callbacks/keeper"
 	"github.com/cosmos/evm/x/pqauth"
 	pqauthkeeper "github.com/cosmos/evm/x/pqauth/keeper"
+	cmtstate "github.com/cometbft/cometbft/state"
+
 	pqauthtypes "github.com/cosmos/evm/x/pqauth/types"
 	"github.com/cosmos/evm/x/vm"
 	evmkeeper "github.com/cosmos/evm/x/vm/keeper"
@@ -575,6 +577,10 @@ func NewExampleApp(
 	if err := pqauthtypes.CheckHardeningV4ActivationForChain(app.ChainID()); err != nil {
 		panic(err)
 	}
+	if err := pqauthtypes.CheckHardeningV5ActivationForChain(app.ChainID()); err != nil {
+		panic(err)
+	}
+	cmtstate.QOMHardeningV5Active = pqauthtypes.HardeningV5Active
 	if h := pqauthtypes.HardeningV3ActivationHeight(); h == pqauthtypes.HardeningV2Disabled {
 		logger.Info("hardening v3 / GHSA-qcm4 (H3) is disabled in this build")
 	} else {
@@ -584,6 +590,11 @@ func NewExampleApp(
 		logger.Info("hardening v4 (H4) is disabled in this build")
 	} else {
 		logger.Info("hardening v4 activation height (H4)", "height", h, "devnet_override", pqauthtypes.HardeningV4OverrideSet())
+	}
+	if h := pqauthtypes.HardeningV5ActivationHeight(); h == pqauthtypes.HardeningV2Disabled {
+		logger.Info("hardening v5 (H5) is disabled in this build")
+	} else {
+		logger.Info("hardening v5 activation height (H5)", "height", h, "devnet_override", pqauthtypes.HardeningV5OverrideSet())
 	}
 	if h := pqauthtypes.UpstreamFixesActivationHeight(); h == pqauthtypes.HardeningV2Disabled {
 		logger.Info("upstream fixes are disabled in this build")

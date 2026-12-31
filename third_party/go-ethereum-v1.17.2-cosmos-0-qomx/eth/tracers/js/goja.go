@@ -181,6 +181,23 @@ func newJsTracer(code string, ctx *tracers.Context, cfg json.RawMessage, chainCo
 		}
 	}
 
+	// QOM (GHSA-2999-w3cc-ccf6): if a deadline context is attached, interrupt
+	// the goja VM if the deadline fires during tracer construction or setup().
+	if ctx != nil && ctx.DeadlineCtx != nil {
+		if err := ctx.DeadlineCtx.Err(); err != nil {
+			return nil, err
+		}
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-ctx.DeadlineCtx.Done():
+				vm.Interrupt(ctx.DeadlineCtx.Err())
+			case <-done:
+			}
+		}()
+	}
+
 	ret, err := vm.RunString("(" + code + ")")
 	if err != nil {
 		return nil, err

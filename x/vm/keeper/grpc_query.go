@@ -953,33 +953,42 @@ func (k *Keeper) traceTxWithMsg(
 		Stop:      sLogger.Stop,
 	}
 
-	tCtx := &tracers.Context{
-		BlockHash: common.BytesToHash(ctx.HeaderHash()),
-		TxIndex:   int(txConfig.TxIndex), //#nosec G115 -- int overflow is not a concern here
-		TxHash:    txConfig.TxHash,
-	}
-
-	if traceConfig.Tracer != "" {
-		var cfg json.RawMessage
-		if traceConfig.TracerJsonConfig != "" {
-			cfg = json.RawMessage(traceConfig.TracerJsonConfig)
-		}
-		if tracer, err = tracers.DefaultDirectory.New(traceConfig.Tracer, tCtx, cfg,
-			types.GetEthChainConfig()); err != nil {
-			return nil, status.Error(codes.Internal, err.Error())
-		}
-	}
-
-	// Define a meaningful timeout of a single transaction trace
+	// Define a meaningful timeout of a single transaction trace before
+	// instantiating any tracer (GHSA-2999-w3cc-ccf6).
 	if traceConfig.Timeout != "" {
 		if timeout, err = time.ParseDuration(traceConfig.Timeout); err != nil {
 			return nil, status.Errorf(codes.InvalidArgument, "timeout value: %s", err.Error())
 		}
 	}
 
-	// Handle timeouts and RPC cancellations
+	// Handle timeouts and RPC cancellations before tracer construction so a
+	// slow or looping JS tracer constructor is bounded by the trace deadline.
 	deadlineCtx, cancel := context.WithTimeout(ctx.Context(), timeout)
 	defer cancel()
+
+	tCtx := &tracers.Context{
+		BlockHash:   common.BytesToHash(ctx.HeaderHash()),
+		TxIndex:     int(txConfig.TxIndex), //#nosec G115 -- int overflow is not a concern here
+		TxHash:      txConfig.TxHash,
+		DeadlineCtx: deadlineCtx,
+	}
+
+	if traceConfig.Tracer != "" {
+		if err := deadlineCtx.Err(); err != nil {
+			return nil, status.Error(codes.DeadlineExceeded, err.Error())
+		}
+		var cfg json.RawMessage
+		if traceConfig.TracerJsonConfig != "" {
+			cfg = json.RawMessage(traceConfig.TracerJsonConfig)
+		}
+		if tracer, err = tracers.DefaultDirectory.New(traceConfig.Tracer, tCtx, cfg,
+			types.GetEthChainConfig()); err != nil {
+			if errors.Is(deadlineCtx.Err(), context.DeadlineExceeded) {
+				return nil, status.Error(codes.DeadlineExceeded, errTraceTimeout.Error())
+			}
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
 
 	// QOM hardening v3: meter what the tracer retains, and stop feeding it
 	// (and skip building its result) once the budget or the deadline is hit.

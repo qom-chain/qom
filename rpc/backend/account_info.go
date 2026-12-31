@@ -49,8 +49,16 @@ func (b *Backend) GetCode(ctx context.Context, address common.Address, blockNrOr
 	return res.Code, nil
 }
 
+// maxProofStorageKeys caps the number of storage keys accepted by eth_getProof
+// to prevent single-request RPC memory exhaustion (GHSA-wprr-wxv3-pj87).
+const maxProofStorageKeys = 256
+
 // GetProof returns an account object with proof and any storage proofs
 func (b *Backend) GetProof(ctx context.Context, address common.Address, storageKeys []string, blockNrOrHash rpctypes.BlockNumberOrHash) (result *rpctypes.AccountResult, err error) {
+	if len(storageKeys) > maxProofStorageKeys {
+		return nil, fmt.Errorf("too many storage keys: %d exceeds maximum %d", len(storageKeys), maxProofStorageKeys)
+	}
+
 	ctx, span := tracer.Start(ctx, "GetProof", trace.WithAttributes(attribute.String("address", address.String()), attribute.StringSlice("storageKeys", storageKeys), attribute.String("blockNorHash", unwrapBlockNOrHash(blockNrOrHash))))
 	defer func() { evmtrace.EndSpanErr(span, err) }()
 

@@ -203,7 +203,7 @@ func TestTxTimeoutHeightDecorator(t *testing.T) {
 	}{
 		{"default value", 0, 10, time.Time{}, time.Time{}, nil},
 		{"no timeout (greater height)", 15, 10, time.Time{}, time.Time{}, nil},
-		{"no timeout (same height)", 10, 10, time.Time{}, time.Time{}, nil},
+		{"timeout in CheckTx (same height, GHSA-m5cv-cwvp-25hg)", 10, 10, time.Time{}, time.Time{}, sdkerrors.ErrTxTimeoutHeight},
 		{"timeout (smaller height)", 9, 10, time.Time{}, time.Time{}, sdkerrors.ErrTxTimeoutHeight},
 		{"no timeout (timeout after timestamp)", 0, 20, currentTime.Add(time.Minute), currentTime, nil},
 		{"no timeout (current time)", 0, 20, currentTime, currentTime, nil},

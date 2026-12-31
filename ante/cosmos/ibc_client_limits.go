@@ -3,6 +3,8 @@ package cosmos
 import (
 	"fmt"
 
+	cmtstate "github.com/cometbft/cometbft/state"
+
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 
@@ -31,6 +33,7 @@ func init() {
 	ibctm.QOMHardeningV4Active = pqauthtypes.HardeningV4Active
 	commitmenttypes.QOMHardeningV4Active = pqauthtypes.HardeningV4Active
 	authante.QOMHardeningV4Active = pqauthtypes.HardeningV4Active
+	cmtstate.QOMHardeningV5Active = pqauthtypes.HardeningV5Active
 }
 
 const tendermintClientStateURL = "/ibc.lightclients.tendermint.v1.ClientState"

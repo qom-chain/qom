@@ -136,7 +136,7 @@ func validateBlock(state State, block *types.Block, opts ...func(*blockValidatio
 			)
 		}
 
-		medianTime, err := MedianTime(block.LastCommit, state.LastValidators)
+		medianTime, err := MedianTimeForHeight(block.LastCommit, state.LastValidators, block.Height)
 		if err != nil {
 			return fmt.Errorf("error validating block while calculating median time: %w", err)
 		}

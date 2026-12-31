@@ -17,6 +17,7 @@
 package tracers
 
 import (
+	"context"
 	"encoding/json"
 	"math/big"
 
@@ -31,7 +32,8 @@ type Context struct {
 	BlockHash   common.Hash // Hash of the block the tx is contained within (zero if dangling tx or call)
 	BlockNumber *big.Int    // Number of the block the tx is contained within (zero if dangling tx or call)
 	TxIndex     int         // Index of the transaction within a block (zero if dangling tx or call)
-	TxHash      common.Hash // Hash of the transaction being traced (zero if dangling call)
+	TxHash      common.Hash     // Hash of the transaction being traced (zero if dangling call)
+	DeadlineCtx context.Context // Optional deadline/cancellation context enforced during tracer construction (GHSA-2999-w3cc-ccf6)
 }
 
 // Tracer represents the set of methods that must be exposed by a tracer
